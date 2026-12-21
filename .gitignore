@@ -1,2 +1,7 @@
 /target/
 *.exe
+node_modules/
+supabase/.temp/
+.vercel/
+.env*
+dist/

@@ -9,6 +9,27 @@ const invitation = new URLSearchParams(location.hash.slice(1)).get('sala');
 const video = $('video');
 let session;
 let busy = false;
+let cloud;
+let userId;
+const hosted = document.body.hasAttribute('data-hosted');
+
+function wake() {
+  const current = session;
+  if (!current) return;
+  if (current.polling) { current.dirty = true; return; }
+  clearTimeout(current.timer);
+  current.timer = setTimeout(() => poll(current), 15);
+}
+async function initCloud() {
+  $('start').disabled = true;
+  try {
+    cloud = await import('./cloud.js');
+    userId = await cloud.login(wake);
+    $('start').disabled = false;
+  } catch {
+    error('Falha ao entrar. Verifique a conexão e recarregue a página.');
+  }
+}
 
 function status(message, live = false) {
   $('status').textContent = message;
@@ -21,6 +42,7 @@ function error(message = '') {
 }
 
 async function api(path, data = {}, keepalive = false) {
+  if (hosted) return cloud.call(path, data);
   const response = await fetch('/api/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data), keepalive, signal: AbortSignal.timeout(8000),
@@ -196,6 +218,10 @@ function recover(current, connection) {
     connection.attempts++;
     status('Tentando reconectar…');
     try {
+      if (hosted) {
+        const servers = await cloud.ice(current).catch(() => null);
+        if (servers) pc.setConfiguration({iceServers:servers});
+      }
       if (current.stream) await offer(connection, true);
       else await connection.send('restart', {});
     } catch (issue) { peerError(current, connection, issue); }
@@ -204,6 +230,14 @@ function recover(current, connection) {
 }
 
 async function connect(current, generation) {
+  if (hosted) {
+    try { await cloud.ice(current); }
+    catch {
+      current.iceServers = [{urls:'stun:stun.cloudflare.com:3478'}];
+      error('TURN indisponível. Tentando conexão direta.');
+    }
+    if (session !== current) return;
+  }
   const pc = new RTCPeerConnection({ iceServers: current.iceServers });
   const connection = { pc, generation, offset: 0, queuedIce: [], sending: Promise.resolve() };
   current.peers.set(generation, connection);
@@ -287,13 +321,18 @@ async function acceptSignal(connection, { type, data }) {
 }
 
 async function poll(current) {
-  if (session !== current) return;
+  if (session !== current || current.polling) return;
+  current.polling = true;
+  current.dirty = false;
   try {
     const offsets = Object.fromEntries([...current.peers].map(([generation, peer]) => [generation, peer.offset]));
     const activePeers = [...current.peers.values()];
     const negotiating = activePeers.some(peer => peer.pc.connectionState !== 'connected');
     const revisionToWaitFor = negotiating ? undefined : current.revision;
-    const { peers, revision } = await request(current, 'state', { offsets, revision: revisionToWaitFor });
+    const result = await request(current, 'state', { offsets, revision: revisionToWaitFor });
+    const { peers, revision } = result;
+    if (session !== current) return;
+    if (result.status === 'pending') status('Aguardando aprovação');
     current.revision = revision;
     current.failures = 0;
     current.connectionLostAt = null;
@@ -334,7 +373,7 @@ async function poll(current) {
   } catch (issue) {
     if (session !== current) return;
     const alive = [...current.peers.values()].some(({pc}) => pc.connectionState === 'connected');
-    if (issue.status === 404 && !alive) return end(issue.message);
+    if (issue.removed || (issue.status === 404 && !alive)) return end(issue.message);
     if (!alive && invitation && current.connectionLostAt && Date.now() - current.connectionLostAt > 45000) {
       return end('A sala ficou indisponível. Peça um novo convite.');
     }
@@ -344,9 +383,11 @@ async function poll(current) {
     error('Conexão com a sala interrompida. Tentando novamente…');
   }
   if (session !== current) return;
+  current.polling = false;
   const pending = [...current.peers.values()].some(peer => peer.pc.connectionState !== 'connected');
   const delay = current.failures ? Math.min(4000, current.failures * 750) : pending ? 120 : 10;
-  current.timer = setTimeout(() => poll(current), delay);
+  const interval = hosted && !current.failures ? (current.dirty ? 15 : pending ? 1200 : 8000) : delay;
+  current.timer = setTimeout(() => poll(current), interval);
 }
 
 $('start').onclick = async () => {
@@ -589,7 +630,8 @@ async function network(action = 'status') {
     networkTimer = setTimeout(() => network(), toggle.checked && !publicUrl ? 1000 : 10000);
   }
 }
-if (desktopKey && !invitation) {
+if (hosted) initCloud();
+if (!hosted && desktopKey && !invitation) {
   $('network').hidden = false;
   $('internet').onchange = event => {
     event.target.disabled = true;

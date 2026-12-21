@@ -1,0 +1,7 @@
+project_id = "telinha"
+[auth]
+enable_anonymous_sign_ins = true
+
+[functions.turn]
+# JWT is checked with Auth /user and the caller's identity is checked again by PostgreSQL.
+verify_jwt = false
