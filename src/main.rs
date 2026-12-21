@@ -27,9 +27,11 @@ const MAX_SIGNALS: usize = 96;
 struct App {
     rooms: Arc<Mutex<HashMap<String, Room>>>,
     ice_servers: Value,
+    desktop_key: Option<String>,
 }
 
 struct Room {
+    changes: tokio::sync::watch::Sender<u64>,
     host: String,
     seen: Instant,
     viewers: HashMap<String, Viewer>,
@@ -50,6 +52,7 @@ struct Message {
     generation: String,
     offsets: HashMap<String, usize>,
     signal: Value,
+    revision: Option<u64>,
 }
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -72,9 +75,36 @@ async fn api(
 ) -> ApiResult {
     let Json(body) =
         body.map_err(|e| failure(e.status(), "Mensagem inválida ou grande demais."))?;
+    if action == "state"
+        && let Some(revision) = body.revision
+    {
+        // Subscribe under the same lock as mutations to avoid missing a join or an answer.
+        let receiver = {
+            let rooms = app.rooms.lock().expect("lock das salas");
+            rooms.get(&body.id).and_then(|room| {
+                let authorized = room.host == body.key
+                    || room
+                        .viewers
+                        .get(&body.generation)
+                        .is_some_and(|viewer| viewer.key == body.key);
+                authorized.then(|| room.changes.subscribe())
+            })
+        };
+        if let Some(mut receiver) = receiver {
+            if *receiver.borrow_and_update() == revision {
+                let _ = tokio::time::timeout(Duration::from_secs(5), receiver.changed()).await;
+            }
+        }
+    }
     let mut rooms = app.rooms.lock().expect("lock das salas");
     let now = Instant::now();
     if action == "create" {
+        if app.desktop_key.as_ref().is_some_and(|key| *key != body.key) {
+            return Err(failure(
+                StatusCode::FORBIDDEN,
+                "Crie a sala no aplicativo Telinha.",
+            ));
+        }
         if rooms.len() >= MAX_ROOMS {
             return Err(failure(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -86,6 +116,7 @@ async fn api(
         rooms.insert(
             id.clone(),
             Room {
+                changes: tokio::sync::watch::channel(0).0,
                 host: key.clone(),
                 seen: now,
                 viewers: HashMap::new(),
@@ -114,6 +145,7 @@ async fn api(
             ));
         }
         let generation = token()?;
+        room.changes.send_modify(|revision| *revision += 1);
         let key = token()?;
         room.viewers.insert(
             generation.clone(),
@@ -146,6 +178,7 @@ async fn api(
                 rooms.remove(&body.id);
             } else {
                 room.viewers.remove(&body.generation);
+                room.changes.send_modify(|revision| *revision += 1);
             }
             Ok(Json(json!({})))
         }
@@ -169,7 +202,9 @@ async fn api(
                     json!({ "generation": generation, "signals": &queue[offset..] })
                 })
                 .collect();
-            Ok(Json(json!({ "peers": peers })))
+            Ok(Json(
+                json!({ "peers": peers, "revision": *room.changes.borrow() }),
+            ))
         }
         "signal" => {
             let viewer = room
@@ -200,6 +235,7 @@ async fn api(
                     "Limite de sinais atingido.",
                 ));
             }
+            room.changes.send_modify(|revision| *revision += 1);
             queue.push(json!({ "type": kind, "data": data }));
             Ok(Json(json!({})))
         }
@@ -227,12 +263,15 @@ async fn headers(req: axum::extract::Request, next: Next) -> Response {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let desktop =
-        cfg!(windows) && env::var_os("PORT").is_none() && !env::args().any(|arg| arg == "--server");
+    let desktop = cfg!(windows) && !env::args().any(|arg| arg == "--server");
     let bind = env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
-    let port = env::var("PORT")
-        .unwrap_or_else(|_| "8787".into())
-        .parse::<u16>()?;
+    let port = if desktop {
+        0
+    } else {
+        env::var("PORT")
+            .unwrap_or_else(|_| "8787".into())
+            .parse::<u16>()?
+    };
     let ice_servers: Value = serde_json::from_str(
         &env::var("ICE_SERVERS")
             .unwrap_or_else(|_| r#"[{"urls":"stun:stun.l.google.com:19302"}]"#.into()),
@@ -240,7 +279,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !ice_servers.is_array() {
         return Err("ICE_SERVERS deve ser uma lista JSON.".into());
     }
+    let desktop_key = if desktop {
+        Some(token().map_err(|_| "Falha ao iniciar")?)
+    } else {
+        None
+    };
     let app = App {
+        desktop_key: desktop_key.clone(),
         rooms: Arc::new(Mutex::new(HashMap::new())),
         ice_servers,
     };
@@ -291,15 +336,79 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     println!(
-        "TelaLink aberto em http://localhost:{}",
+        "Telinha aberto em http://localhost:{}",
         listener.local_addr()?.port()
     );
-    let router = if desktop {
-        let key = token().map_err(|_| "Falha ao iniciar")?;
+    let router = if let Some(key) = desktop_key {
         desktop::launch(router, listener.local_addr()?.port(), key)?
     } else {
         router
     };
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            rooms: Arc::new(Mutex::new(HashMap::new())),
+            ice_servers: json!([]),
+            desktop_key: Some("local".into()),
+        }
+    }
+
+    async fn call(app: &App, action: &str, data: Value) -> ApiResult {
+        api(
+            State(app.clone()),
+            Path(action.to_string()),
+            Ok(Json(serde_json::from_value(data).unwrap())),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn desktop_only_allows_local_room_creation() {
+        let app = app();
+        let error = call(&app, "create", json!({})).await.unwrap_err();
+        assert_eq!(error.0, StatusCode::FORBIDDEN);
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        assert!(room["id"].is_string());
+    }
+
+    #[tokio::test]
+    async fn waiting_host_sees_join_and_departure() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        let mut query = json!({"id":room["id"], "key":room["key"], "revision":0});
+        let watch = call(&app, "state", query.clone());
+        let join = async {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            call(&app, "join", json!({"id":room["id"]}))
+                .await
+                .unwrap()
+                .0
+        };
+        let (result, mut viewer) =
+            tokio::join!(tokio::time::timeout(Duration::from_secs(1), watch), join);
+        let state = result.unwrap().unwrap().0;
+        assert_eq!(state["peers"][0]["generation"], viewer["generation"]);
+        query["revision"] = state["revision"].clone();
+        viewer["id"] = room["id"].clone();
+        let _ = call(&app, "leave", viewer).await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(1), call(&app, "state", query))
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(next["peers"], json!([]));
+    }
 }

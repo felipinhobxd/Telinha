@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --check
+      - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Montar versão portátil
         shell: pwsh
@@ -33,7 +34,7 @@ jobs:
             Telinha-Windows-x64.zip
           if-no-files-found: error
   release:
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v1.0.0 ')
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v1.1.0 ')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -46,4 +47,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.0 Telinha.exe Telinha-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Telinha 1.0.0 para Windows" --notes "Baixe Telinha-Windows-x64.zip, extraia a pasta e abra Telinha.exe. Ative Convite pela internet para compartilhar com até quatro amigos. O pacote inclui o cloudflared oficial. O EXE avulso requer cloudflared instalado para convites pela internet."
+          gh release create v1.1.0 Telinha.exe Telinha-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Telinha 1.1.0 para Windows" --notes "Agora você pode mudar a qualidade ao vivo, ver a faixa de FPS e acompanhar o tráfego total de vídeo. A sala usa menos consultas e avisa quando o convite falha. Baixe Telinha-Windows-x64.zip, extraia a pasta e abra Telinha.exe. Ative Convite pela internet para compartilhar com até quatro amigos. O pacote inclui o cloudflared oficial. O EXE avulso requer cloudflared instalado para convites pela internet."

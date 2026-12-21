@@ -32,16 +32,25 @@ impl Drop for Tunnel {
 }
 
 fn start_tunnel(state: &Arc<Mutex<Tunnel>>, port: u16) -> std::io::Result<()> {
+    let bundled = env::current_exe()?.with_file_name("cloudflared.exe");
+    let executable = if bundled.exists() {
+        bundled
+    } else {
+        PathBuf::from("cloudflared.exe")
+    };
+    spawn_connector(state, port, executable)
+}
+
+fn spawn_connector(
+    state: &Arc<Mutex<Tunnel>>,
+    port: u16,
+    executable: PathBuf,
+) -> std::io::Result<()> {
     let mut tunnel = state.lock().unwrap();
     if tunnel.child.is_some() {
         return Ok(());
     }
-    let bundled = env::current_exe()?.with_file_name("cloudflared.exe");
-    let mut command = Command::new(if bundled.exists() {
-        bundled
-    } else {
-        PathBuf::from("cloudflared.exe")
-    });
+    let mut command = Command::new(executable);
     #[cfg(windows)]
     hide_console(&mut command);
     let mut child = command
@@ -58,9 +67,26 @@ fn start_tunnel(state: &Arc<Mutex<Tunnel>>, port: u16) -> std::io::Result<()> {
     let pid = child.id();
     tunnel.child = Some(child);
     tunnel.error = None;
+    let deadline = Arc::downgrade(state);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(45));
+        if let Some(shared) = deadline.upgrade() {
+            let mut tunnel = shared.lock().unwrap();
+            if tunnel.child.as_ref().map(Child::id) == Some(pid) && tunnel.address.is_none() {
+                *tunnel = Tunnel::default();
+                tunnel.error =
+                    Some("O link demorou demais. Verifique a rede e tente de novo.".into());
+            }
+        }
+    });
     let shared = state.clone();
     std::thread::spawn(move || {
+        let mut address = None;
+        let mut registered = false;
         for line in BufReader::new(logs).lines().map_while(Result::ok) {
+            if line.contains("Registered tunnel connection") {
+                registered = true;
+            }
             for word in line.split_whitespace() {
                 if let Some(name) = word
                     .strip_prefix("https://")
@@ -69,11 +95,14 @@ fn start_tunnel(state: &Arc<Mutex<Tunnel>>, port: u16) -> std::io::Result<()> {
                     if !name.is_empty()
                         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                     {
-                        let mut tunnel = shared.lock().unwrap();
-                        if tunnel.child.as_ref().map(Child::id) == Some(pid) {
-                            tunnel.address = Some(word.to_owned());
-                        }
+                        address = Some(word.to_owned());
                     }
+                }
+            }
+            if registered && address.is_some() {
+                let mut tunnel = shared.lock().unwrap();
+                if tunnel.child.as_ref().map(Child::id) == Some(pid) {
+                    tunnel.address = address.take();
                 }
             }
         }
@@ -145,4 +174,18 @@ pub fn launch(router: Router, port: u16, key: String) -> std::io::Result<Router>
         }
     });
     Ok(router)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connector_failure_clears_the_invite() {
+        let shared = Arc::new(Mutex::new(Tunnel::default()));
+        let missing = PathBuf::from("missing-telinha-test-connector.exe");
+        assert!(spawn_connector(&shared, 0, missing).is_err());
+        let info = shared.lock().unwrap();
+        assert!(info.address.is_none());
+        assert!(info.child.is_none());
+    }
 }

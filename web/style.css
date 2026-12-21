@@ -72,3 +72,15 @@ select{padding:12px;background:#13131b;border-radius:10px}
 .stage:fullscreen .stage-bar{opacity:0;transition:opacity .2s}
 .stage:fullscreen .stage-bar:hover,.stage:fullscreen .stage-bar:focus-within{opacity:1}
 @media(max-width:860px){.layout{grid-template-columns:1fr}main{padding:22px}.top{padding:0 22px}.heading{margin-bottom:20px}}
+@media(max-height:800px) and (min-width:861px){
+  main{padding-block:22px}
+  .heading{margin-bottom:18px}
+  .panel{padding:18px;gap:11px}
+  .check{margin-top:12px}
+  .top{height:58px}
+}
+@media(max-width:540px){
+  .stage-bar{flex-wrap:wrap;gap:5px;padding:6px}
+  .stage-bar button{font-size:12px;padding:6px}
+  #metrics{font-size:11px}
+}
