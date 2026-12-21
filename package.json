@@ -11,6 +11,6 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/browser.mjs"
+    "test": "node tests/access.mjs && node tests/browser.mjs"
   }
 }

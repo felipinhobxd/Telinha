@@ -10,7 +10,7 @@ const video = $('video');
 let session;
 let busy = false;
 let cloud;
-let userId;
+
 const hosted = document.body.hasAttribute('data-hosted');
 
 function wake() {
@@ -24,8 +24,12 @@ async function initCloud() {
   $('start').disabled = true;
   try {
     cloud = await import('./cloud.js');
-    userId = await cloud.login(wake);
-    $('start').disabled = false;
+    await cloud.login(event => {
+      wake();
+      if (!event?.payload?.room) contacts().catch(()=>{});
+    });
+    await contacts(true);
+    if (invitation) $('start').textContent = 'Pedir entrada';
   } catch {
     error('Falha ao entrar. Verifique a conexão e recarregue a página.');
   }
@@ -109,6 +113,8 @@ function end(message = '') {
   const current = session;
   if (!current) return;
   session = null;
+  lastPeople = undefined;
+  $('people').hidden = true;
   estimate();
   video.closest('.stage').classList.remove('expanded');
   $('full').textContent = 'Tela cheia';
@@ -332,6 +338,7 @@ async function poll(current) {
     const result = await request(current, 'state', { offsets, revision: revisionToWaitFor });
     const { peers, revision } = result;
     if (session !== current) return;
+    if (result.people) showPeople(current, result.people);
     if (result.status === 'pending') status('Aguardando aprovação');
     current.revision = revision;
     current.failures = 0;
@@ -630,6 +637,144 @@ async function network(action = 'status') {
     networkTimer = setTimeout(() => network(), toggle.checked && !publicUrl ? 1000 : 10000);
   }
 }
+let photo = '';
+let myCode;
+let lastPeople;
+const social = $('social');
+function actionButton(label, callback) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.className = 'subtle';
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await callback(); }
+    catch (issue) {
+      if (social.open) $('socialError').textContent = issue.message;
+      else error(issue.message);
+    } finally { button.disabled = false; }
+  };
+  return button;
+}
+
+function personRow(person) {
+  const box = document.createElement('div');
+  box.className = 'person';
+  const row = document.createElement('div');
+  row.className = 'row';
+  if (person.photo) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.src = person.photo;
+    row.append(image);
+  }
+  const name = document.createElement('strong');
+  name.textContent = person.name;
+  const code = document.createElement('small');
+  code.textContent = person.code;
+  row.append(name, code);
+  box.append(row);
+  return box;
+}
+
+async function contacts(initial = false) {
+  const {me,friends} = await cloud.call('contacts');
+  if (initial && me) {
+    $('nickname').value = me.name;
+    photo = me.photo;
+    if (photo) $('avatar').src = photo;
+    $('avatar').hidden = !photo;
+  }
+  $('contacts').hidden = !me;
+  $('start').disabled = !me;
+  myCode = me?.code;
+  $('code').textContent = 'Copiar meu código • ' + myCode;
+  $('account').hidden = false;
+  $('account').textContent = (me?.name || 'Criar perfil') + ' · Amigos' + (friends.some(p=>p.state==='incoming') ? ' ●' : '');
+  $('friends').replaceChildren();
+  for (const friend of friends) {
+    const row = personRow(friend);
+    const run = async op => {
+      await cloud.call(op,{code:friend.code});
+      await contacts();
+    };
+    if (friend.state === 'incoming') row.append(actionButton('Aceitar',()=>run('accept')));
+    if (friend.state === 'outgoing') row.append('Pedido enviado ');
+    if (friend.room && !session) row.append(actionButton('Pedir entrada',()=>{
+      location.hash = 'sala=' + friend.room;
+      location.reload();
+    }));
+    row.append(actionButton(friend.state === 'incoming' ? 'Recusar' : 'Remover',()=>run('remove')));
+    $('friends').append(row);
+  }
+  if (!me && !social.open) social.showModal();
+}
+
+$('dismiss').onclick = () => social.close();
+$('account').onclick = () => {
+  social.showModal();
+  contacts(true).catch(issue=>{ $('socialError').textContent = issue.message; });
+};
+$('code').onclick = async () => {
+  try { await navigator.clipboard.writeText(myCode); $('code').textContent = 'Copiado • ' + myCode; }
+  catch { $('socialError').textContent = 'Seu código é ' + myCode; }
+};
+$('profile').onsubmit = async event => {
+  event.preventDefault();
+  const submit = event.submitter;
+  submit.disabled = true;
+  try {
+    const name = $('nickname').value.trim();
+    if (!name) throw Error('Digite seu nome.');
+    const file = $('photo').files[0];
+    if (file) {
+      if (file.size > 5000000 || !['image/jpeg','image/png','image/webp'].includes(file.type)) throw Error('Escolha uma imagem de até 5 MB.');
+      const image = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 112;
+      const side = Math.min(image.width,image.height);
+      canvas.getContext('2d').drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,112,112);
+      image.close();
+      photo = canvas.toDataURL('image/jpeg',.76);
+    }
+    await cloud.call('profile',{name,photo});
+    $('photo').value = '';
+    $('socialError').textContent = '';
+    await contacts(true);
+    social.close();
+  } catch (issue) { $('socialError').textContent = issue.message; }
+  finally { submit.disabled = false; }
+};
+$('addFriend').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await cloud.call('add',{code:$('friendCode').value.trim()});
+    $('friendCode').value = '';
+    $('socialError').textContent = '';
+    await contacts();
+  } catch (issue) { $('socialError').textContent = issue.message; }
+};
+
+function showPeople(current, people) {
+  const snapshot = JSON.stringify(people);
+  if (lastPeople === snapshot) return;
+  lastPeople = snapshot;
+  $('people').hidden = !people.length;
+  $('people').replaceChildren();
+  for (const person of people) {
+    const row = personRow(person);
+    const decide = async op => {
+      await request(current,op,{generation:person.generation});
+      if (op === 'kick') closePeer(current,person.generation);
+      error();
+      wake();
+    };
+    if (person.status === 'pending') {
+      row.append(actionButton('Aprovar',()=>decide('approve')),actionButton('Recusar',()=>decide('deny')));
+    } else row.append(actionButton('Expulsar',()=>decide('kick')));
+    $('people').append(row);
+  }
+}
+
 if (hosted) initCloud();
 if (!hosted && desktopKey && !invitation) {
   $('network').hidden = false;

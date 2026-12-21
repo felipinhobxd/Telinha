@@ -11,8 +11,24 @@
 <body>
   <header class="top">
     <div class="brand"><span class="mark" aria-hidden="true"></span> Telinha</div>
+    <button id="account" class="subtle" hidden>Perfil e amigos</button>
     <span class="status" id="status" role="status">Pronto para transmitir</span>
   </header>
+  <dialog id="social">
+    <div class="row"><h2>Perfil e amigos</h2><button id="dismiss" class="subtle" aria-label="Fechar">×</button></div>
+    <form id="profile">
+      <div class="row"><img id="avatar" alt="" hidden><label>Nome<input id="nickname" required maxlength="32" autocomplete="nickname" placeholder="Seu nome"></label></div>
+      <label>Foto opcional<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label>
+      <p class="hint">Sem senha. Seu perfil fica vinculado a este navegador. Apagar os dados do site perde o acesso.</p>
+      <button class="primary">Salvar perfil</button>
+    </form>
+    <section id="contacts" hidden>
+      <button class="subtle" id="code"></button>
+      <form id="addFriend" class="row"><input id="friendCode" required placeholder="Código do amigo" aria-label="Código do amigo"><button class="primary">Adicionar</button></form>
+      <div id="friends"></div>
+    </section>
+    <p role="alert" id="socialError"></p>
+  </dialog>
   <main>
     <section class="heading">
       <h1 id="title">Sala de transmissão</h1>
@@ -55,6 +71,7 @@
           <input id="link" readonly>
           <button id="copy" class="subtle">Copiar link</button>
         </div>
+        <div id="people" hidden></div>
         <p id="viewers" class="hint" hidden></p>
         <p id="hint" class="hint">O convite aparece depois que você escolher a tela.</p>
         <p id="error" role="alert" hidden></p>
