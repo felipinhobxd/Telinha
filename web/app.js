@@ -775,7 +775,12 @@ function showPeople(current, people) {
   }
 }
 
-if (hosted) initCloud();
+if (hosted) {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {
+    error('Instalação indisponível. Você ainda pode usar o navegador.');
+  });
+  initCloud();
+}
 if (!hosted && desktopKey && !invitation) {
   $('network').hidden = false;
   $('internet').onchange = event => {

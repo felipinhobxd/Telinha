@@ -17,7 +17,7 @@ const turns=[];
 const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'};
 async function open(index,link=origin) {
   const uid=crypto.randomUUID();
-  const context=await browser.newContext();
+  const context=await browser.newContext({serviceWorkers:'block'});
   await context.routeWebSocket('wss://localtest.supabase.co/**',ws=>ws.onMessage(()=>{}));
   await context.route(origin+'/**',async route=>{
     const path = new URL(route.request().url()).pathname;

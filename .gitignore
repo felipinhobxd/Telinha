@@ -5,3 +5,4 @@ supabase/.temp/
 .vercel/
 .env*
 dist/
+launcher/target/
