@@ -214,7 +214,9 @@ async fn api(
             let kind = body.signal["type"].as_str().unwrap_or_default();
             let data = &body.signal["data"];
             let description_type = if host { "offer" } else { "answer" };
-            let valid = if kind == "ice" {
+            let valid = if !host && kind == "restart" {
+                data == &json!({})
+            } else if kind == "ice" {
                 data["candidate"].as_str().is_some_and(|s| s.len() <= 2048)
             } else {
                 kind == description_type

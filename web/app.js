@@ -55,18 +55,31 @@ function showVideo(stream) {
 function closePeer(current, generation) {
   const connection = current.peers.get(generation);
   current.peers.delete(generation);
+  if (connection?.control?.readyState === 'open') connection.control.send('bye');
+  clearTimeout(connection?.retry);
   connection?.pc.close();
   if (!current.stream) showVideo(null);
   clearTimeout(connection?.timeout);
 }
 
+function estimate() {
+  const n = Math.max(1, session?.peers.size || 0);
+  const rate = profiles[$('quality').value][3] / 1e6 + ($('audio').checked ? .128 : 0);
+  $('upload').textContent = 'Upload recomendado para ' + n + (n === 1 ? ' pessoa' : ' pessoas') +
+    ' • ' + Math.ceil(rate * n * 1.15) + ' Mbps';
+}
+$('audio').onchange = estimate;
+estimate();
+
 function updateHostStatus(current) {
+  estimate();
   const peers = [...current.peers.values()];
   const live = peers.filter(({ pc }) => pc.connectionState === 'connected').length;
   $('viewers').textContent = live + ' de 4 assistindo';
   if (live) status('Transmitindo ao vivo', true);
   else if (peers.some(({ pc }) => ['new', 'connecting'].includes(pc.connectionState))) status('Conectando os PCs…');
   else if (peers.length) status('Aguardando reconexão');
+  else if (desktopKey && !publicUrl) status($('internet').checked ? 'Preparando convite…' : 'Ative o convite pela internet');
   else status('Aguardando alguém entrar');
 }
 
@@ -74,6 +87,9 @@ function end(message = '') {
   const current = session;
   if (!current) return;
   session = null;
+  estimate();
+  video.closest('.stage').classList.remove('expanded');
+  $('full').textContent = 'Tela cheia';
   clearTimeout(current.timer);
   for (const generation of current.peers.keys()) closePeer(current, generation);
   $('viewers').hidden = true;
@@ -110,6 +126,7 @@ function captureLimits([width, height, fps]) {
 
 $('quality').onchange = async event => {
   const current = session;
+  estimate();
   if (!current?.stream) return;
   const select = event.target;
   select.disabled = true;
@@ -136,17 +153,61 @@ $('quality').onchange = async event => {
   }
 };
 
+function stereo(description) {
+  const lines = description.sdp.split('\r\n');
+  const opus = lines.map(line => /^a=rtpmap:(\d+) opus\/48000\/2$/i.exec(line)).find(Boolean);
+  if (!opus) return description;
+  const prefix = 'a=fmtp:' + opus[1] + ' ';
+  const index = lines.findIndex(line => line.startsWith(prefix));
+  const params = index < 0 ? [] : lines[index].slice(prefix.length).split(';')
+    .filter(value => !/^\s*(stereo|maxaveragebitrate)\s*=/i.test(value));
+  const fmtp = prefix + [...params, 'stereo=1', 'maxaveragebitrate=128000'].join(';');
+  if (index < 0) lines.splice(lines.indexOf(opus[0]) + 1, 0, fmtp);
+  else lines[index] = fmtp;
+  return { type: description.type, sdp: lines.join('\r\n') };
+}
+
+function preferH264(transceiver) {
+  const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs;
+  if (!transceiver?.setCodecPreferences || !codecs) return;
+  const rank = codec => codec.mimeType.toLowerCase() === 'video/h264' ? 0 : 1;
+  try { transceiver.setCodecPreferences([...codecs].sort((a,b) => rank(a) - rank(b))); }
+  catch { /* Keep browser defaults on older implementations. */ }
+}
+
+async function offer(connection, restart = false) {
+  const { pc, send } = connection;
+  if (pc.signalingState !== 'stable') return;
+  if (restart) pc.restartIce?.();
+  await pc.setLocalDescription(await pc.createOffer({ iceRestart: restart }));
+  await send('offer', stereo(pc.localDescription));
+}
+
+function recover(current, connection) {
+  clearTimeout(connection.retry);
+  connection.retry = setTimeout(async () => {
+    const { pc, generation } = connection;
+    if (session !== current || current.peers.get(generation) !== connection || pc.connectionState === 'connected') return;
+    if (connection.attempts >= 3) {
+      if (invitation) end('Conexão perdida. Entre novamente.');
+      else error('Um espectador perdeu a conexão. Peça para entrar novamente.');
+      return;
+    }
+    connection.attempts++;
+    status('Tentando reconectar…');
+    try {
+      if (current.stream) await offer(connection, true);
+      else await connection.send('restart', {});
+    } catch (issue) { peerError(current, connection, issue); }
+    recover(current, connection);
+  }, connection.attempts ? 7000 : 2000);
+}
+
 async function connect(current, generation) {
   const pc = new RTCPeerConnection({ iceServers: current.iceServers });
   const connection = { pc, generation, offset: 0, queuedIce: [], sending: Promise.resolve() };
   current.peers.set(generation, connection);
-  if (invitation) {
-    connection.timeout = setTimeout(() => {
-      if (session === current && pc.connectionState !== 'connected') {
-        end('A conexão demorou demais. Tente entrar de novo ou use outra rede.');
-      }
-    }, 30000);
-  }
+  connection.attempts = 0;
   const send = (type, data) => {
     connection.sending = connection.sending.catch(() => {}).then(() => {
       if (session !== current || current.peers.get(connection.generation) !== connection) return;
@@ -162,26 +223,28 @@ async function connect(current, generation) {
   pc.onconnectionstatechange = () => {
     if (session !== current || current.peers.get(connection.generation) !== connection) return;
     const state = pc.connectionState;
-    if (current.stream) {
-      updateHostStatus(current);
-      return;
-    }
     if (state === 'connected') {
+      clearTimeout(connection.retry);
       clearTimeout(connection.timeout);
-      status('Assistindo ao vivo', true);
+      connection.attempts = 0;
+      if (invitation) status('Assistindo ao vivo', true);
       error();
+    } else if (state === 'failed' || state === 'disconnected') {
+      recover(current, connection);
     }
-    if (state === 'disconnected') {
-      status('Tentando reconectar…');
-      clearTimeout(connection.timeout);
-      connection.timeout = setTimeout(() => {
-        if (current === session && pc.connectionState === 'disconnected') {
-          end('A conexão foi interrompida. Entre novamente para retomar.');
-        }
-      }, 15000);
-    }
-    if (state === 'failed' || state === 'closed') end('Não foi possível conectar os PCs. Tente entrar novamente.');
+    if (current.stream) updateHostStatus(current);
   };
+  connection.timeout = setTimeout(() => recover(current, connection), 20000);
+  const attachControl = channel => {
+    connection.control = channel;
+    channel.onmessage = ({ data }) => {
+      if (data !== 'bye' || session !== current || current.peers.get(generation) !== connection) return;
+      if (invitation) end('A transmissão foi encerrada.');
+      else closePeer(current, generation);
+    };
+  };
+  if (current.stream) attachControl(pc.createDataChannel('control'));
+  else pc.ondatachannel = event => attachControl(event.channel);
   const remote = new MediaStream();
   pc.ontrack = ({ track }) => {
     remote.addTrack(track);
@@ -197,18 +260,19 @@ async function connect(current, generation) {
     for (const track of current.stream.getTracks()) {
       const sender = pc.addTrack(track, current.stream);
       if (track.kind !== 'video') continue;
+      preferH264(pc.getTransceivers().find(t => t.sender === sender));
       await configureSender(sender, current.profile).catch(() => {
         error('O navegador está usando a qualidade automática.');
       });
     }
-    await pc.setLocalDescription(await pc.createOffer());
-    await send('offer', pc.localDescription.toJSON());
+    await offer(connection);
   }
   return connection;
 }
 
 async function acceptSignal(connection, { type, data }) {
   const { pc, queuedIce, send } = connection;
+  if (type === 'restart') return offer(connection, true);
   if (type === 'ice') {
     if (!pc.remoteDescription) queuedIce.push(data);
     else await pc.addIceCandidate(data);
@@ -218,7 +282,7 @@ async function acceptSignal(connection, { type, data }) {
   for (const candidate of queuedIce.splice(0)) await pc.addIceCandidate(candidate);
   if (type === 'offer') {
     await pc.setLocalDescription(await pc.createAnswer());
-    await send('answer', pc.localDescription.toJSON());
+    await send('answer', stereo(pc.localDescription));
   }
 }
 
@@ -269,8 +333,9 @@ async function poll(current) {
     if (session === current && current.stream) updateHostStatus(current);
   } catch (issue) {
     if (session !== current) return;
-    if (issue.status === 404) return end(issue.message);
-    if (invitation && current.connectionLostAt && Date.now() - current.connectionLostAt > 45000) {
+    const alive = [...current.peers.values()].some(({pc}) => pc.connectionState === 'connected');
+    if (issue.status === 404 && !alive) return end(issue.message);
+    if (!alive && invitation && current.connectionLostAt && Date.now() - current.connectionLostAt > 45000) {
       return end('A sala ficou indisponível. Peça um novo convite.');
     }
     current.connectionLostAt ??= Date.now();
@@ -301,7 +366,7 @@ $('start').onclick = async () => {
       const hint = profile[4];
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: captureLimits(profile),
-        audio: $('audio').checked,
+        audio: $('audio').checked && { channelCount: 2, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         systemAudio: $('audio').checked ? 'include' : 'exclude',
       });
       const track = stream.getVideoTracks()[0];
@@ -318,7 +383,7 @@ $('start').onclick = async () => {
         : 'Esta transmissão está sem áudio da tela.';
       $('audio').disabled = true;
       showVideo(stream);
-      status('Aguardando alguém entrar');
+      updateHostStatus(session);
     }
     $('start').hidden = true;
     $('stop').hidden = false;
@@ -355,8 +420,16 @@ $('sound').onclick = () => {
 };
 $('full').onclick = () => {
   const stage = video.closest('.stage');
-  const change = document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen();
-  change.catch(() => error('O navegador não conseguiu abrir a tela cheia.'));
+  const expand = () => {
+    if (video.webkitEnterFullscreen) {
+      try { video.webkitEnterFullscreen(); return; } catch { /* CSS fallback */ }
+    }
+    const expanded = stage.classList.toggle('expanded');
+    $('full').textContent = expanded ? 'Voltar' : 'Tela cheia';
+  };
+  if (document.fullscreenElement) document.exitFullscreen().catch(expand);
+  else if (stage.requestFullscreen && document.fullscreenEnabled) stage.requestFullscreen().catch(expand);
+  else expand();
 };
 
 async function measureVideo(peer) {
@@ -403,6 +476,11 @@ setInterval(async () => {
   $('metrics').textContent = labels.join(' · ');
 }, 1000);
 
+window.addEventListener('beforeunload', event => {
+  if (!session) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 window.addEventListener('pagehide', () => end());
 
 if (invitation) {
@@ -494,9 +572,10 @@ async function network(action = 'status') {
     const info = await response.json();
     if (revision !== networkRevision) return;
     if (publicUrl && !info.running && session?.stream) {
-      end('O link caiu e a transmissão foi encerrada. Ative o convite e compartilhe de novo.');
+      error('O convite caiu. Ative de novo para receber amigos.');
     }
     publicUrl = info.url;
+    if (session?.stream) updateHostStatus(session);
     toggle.checked = Boolean(info.running);
     $('networkStatus').textContent = info.error || (publicUrl
       ? 'Link via Cloudflare. Desativar encerra a transmissão.'
