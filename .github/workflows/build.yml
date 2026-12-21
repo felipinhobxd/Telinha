@@ -1,0 +1,19 @@
+name: Rust
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TelaLink-Windows
+          path: |
+            target/release/telalink.exe
+            Iniciar.bat
+            Abrir-para-amigos.bat
+            README.md

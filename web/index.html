@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11121a">
+  <title>TelaLink</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true">▰</span> TelaLink</div>
+    <span class="status" id="status" role="status">Pronto para transmitir</span>
+  </header>
+  <main>
+    <section class="heading">
+      <h1 id="title">Compartilhe sua tela</h1>
+      <p id="description">Mostre um jogo, uma janela ou a tela inteira para até quatro amigos.</p>
+    </section>
+    <div class="layout">
+      <section class="stage" aria-label="Vídeo">
+        <video id="video" autoplay playsinline muted hidden></video>
+        <div id="placeholder" class="placeholder">
+          <span class="monitor" aria-hidden="true"></span>
+          <strong id="placeholderTitle">Sua prévia aparece aqui</strong>
+        </div>
+        <div id="stageBar" class="stage-bar" hidden>
+          <span id="metrics"></span>
+          <button id="sound" class="subtle" hidden>Ativar som</button>
+          <button id="full" class="subtle">Tela cheia</button>
+        </div>
+      </section>
+      <aside class="panel">
+        <h2 id="panelTitle">Transmissão</h2>
+        <div id="hostSettings">
+          <label for="quality">Qualidade</label>
+          <select id="quality">
+            <option value="smooth">1080p · 60 FPS</option>
+            <option value="light">720p · 60 FPS</option>
+            <option value="text">1080p · 30 FPS</option>
+            <option value="basic">720p · 30 FPS</option>
+          </select>
+          <label class="check"><input id="audio" type="checkbox" checked> Pedir áudio da tela</label>
+        </div>
+        <button id="start" class="primary">Compartilhar tela</button>
+        <button id="stop" class="subtle" hidden>Encerrar</button>
+        <div id="invite" hidden>
+          <label for="link">Link de convite</label>
+          <input id="link" readonly>
+          <button id="copy" class="subtle">Copiar link</button>
+        </div>
+        <p id="viewers" class="hint" hidden></p>
+        <p id="hint" class="hint">Envie o mesmo link para até quatro amigos assistirem.</p>
+        <p id="error" role="alert" hidden></p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
+
