@@ -202,7 +202,7 @@ async function poll(current) {
     if (issue.status === 404) return end(issue.message);
     if (issue.status !== 409) error(issue.message);
   }
-  if (session === current) current.timer = setTimeout(() => poll(current), current.peers.size ? 650 : 450);
+  if (session === current) current.timer = setTimeout(() => poll(current), [...current.peers.values()].some(peer => peer.pc.connectionState !== 'connected') ? 200 : 550);
 }
 
 $('start').onclick = async () => {
@@ -230,10 +230,7 @@ $('start').onclick = async () => {
       session = { ...created, stream, profile, peers: new Map() };
       track.addEventListener('ended', () => end(), { once: true });
       if (track.readyState === 'ended') return end('O compartilhamento foi interrompido.');
-      const link = new URL('/', location.href);
-      link.hash = new URLSearchParams({ sala: session.id });
-      $('link').value = link.href;
-      $('invite').hidden = false;
+      refreshInvite();
       $('viewers').hidden = false;
       updateHostStatus(session);
       $('hint').textContent = stream.getAudioTracks().length
@@ -257,7 +254,7 @@ $('start').onclick = async () => {
 
 $('stop').onclick = () => {
   end();
-  if (!invitation) $('hint').textContent = 'Envie o mesmo link para até quatro amigos assistirem.';
+  if (!invitation) $('hint').textContent = 'O convite aparece depois que você escolher a tela.';
 };
 
 $('copy').onclick = async () => {
@@ -320,3 +317,109 @@ if (invitation) {
   $('hint').textContent = 'Você pode ativar o som e abrir o vídeo em tela cheia.';
   status('Convite recebido');
 }
+
+// Panorama pixelado da sala vazia.
+function drawLandscape() {
+  const ctx = $('landscape').getContext('2d');
+  let seed = 827;
+  function random() {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  const sky = ctx.createLinearGradient(0, 0, 0, 170);
+  ['#151333', '#412479', '#ae5cb9', '#ff9b8d'].forEach((color, i) => sky.addColorStop(i / 3, color));
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 480, 270);
+  for (let i = 0; i < 200; i++) {
+    ctx.fillStyle = random() > .75 ? '#fff1de' : '#d6c8ff66';
+    ctx.fillRect(Math.floor(random() * 480), Math.floor(random() * 129), 1, 1);
+  }
+  const glow = ctx.createRadialGradient(240, 115, 38, 240, 115, 115);
+  glow.addColorStop(0, '#ffb68980');
+  glow.addColorStop(1, '#ff726000');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 480, 240);
+  for (let y = -42; y <= 42; y++) {
+    if (y > 0 && y % 6 < 2) continue;
+    const radius = Math.round(Math.sqrt(42 ** 2 - y ** 2));
+    ctx.fillStyle = y < -7 ? '#ffdfa2' : '#ffb688';
+    ctx.fillRect(240 - radius, 115 + y, radius * 2, 1);
+  }
+  function mountain(points, color, trees) {
+    ctx.fillStyle = color;
+    let jitter = 0;
+    for (let i = 1; i < points.length; i++) {
+      const [x0, y0] = points[i - 1];
+      const [x1, y1] = points[i];
+      for (let x = x0; x < x1; x++) {
+        jitter = jitter * .92 + (random() - .5) * 3;
+        const y = Math.round(y0 + (y1 - y0) * (x - x0) / (x1 - x0) + jitter);
+        ctx.fillRect(x, y, 1, 270 - y);
+        if (trees && random() < .13) {
+          const height = Math.floor(random() * trees) + 5;
+          for (let row = 0; row < height; row++) {
+            const w = Math.floor(row * .19);
+            ctx.fillRect(x - w, y - height + row, 2 * w + 1, 1);
+          }
+        }
+      }
+    }
+  }
+  mountain([[0,100],[54,124],[97,107],[155,146],[184,132],[245,165],[305,130],[337,144],[430,87],[480,108]], '#704184', 0);
+  mountain([[0,92],[85,148],[134,138],[220,176],[310,152],[360,129],[381,136],[480,100]], '#412668', 0);
+  mountain([[0,129],[60,151],[123,160],[185,184],[250,195],[338,159],[395,168],[480,120]], '#291d50', 12);
+  mountain([[0,144],[111,193],[217,212],[257,215],[382,192],[480,154]], '#12122b', 31);
+}
+drawLandscape();
+
+const desktopKey = new URLSearchParams(location.hash.slice(1)).get('app');
+let publicUrl;
+let networkTimer;
+let networkRevision = 0;
+function refreshInvite() {
+  if (!session?.stream) return;
+  const link = new URL('/', publicUrl || location.href);
+  link.hash = new URLSearchParams({ sala: session.id });
+  $('link').value = link.href;
+  $('invite').hidden = Boolean(desktopKey && !publicUrl);
+}
+
+async function network(action = 'status') {
+  clearTimeout(networkTimer);
+  const revision = ++networkRevision;
+  const toggle = $('internet');
+  try {
+    const response = await fetch('/desktop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: desktopKey, action }), signal: AbortSignal.timeout(5000),
+    });
+    const info = await response.json();
+    if (revision !== networkRevision) return;
+    publicUrl = info.url;
+    toggle.checked = Boolean(info.running);
+    $('networkStatus').textContent = info.error || (publicUrl
+      ? 'Convite online disponível via Cloudflare.'
+      : info.running ? 'Preparando link pela internet…' : 'Só neste PC. Ative para gerar um link via Cloudflare.');
+    refreshInvite();
+  } catch {
+    $('networkStatus').textContent = 'Conexão com o aplicativo interrompida.';
+  } finally {
+    if (revision !== networkRevision) return;
+    toggle.disabled = false;
+    networkTimer = setTimeout(() => network(), toggle.checked && !publicUrl ? 1000 : 10000);
+  }
+}
+if (desktopKey && !invitation) {
+  $('network').hidden = false;
+  $('internet').onchange = event => {
+    event.target.disabled = true;
+    network(event.target.checked ? 'open' : 'close');
+  };
+  window.addEventListener('pagehide', () => {
+    navigator.sendBeacon('/desktop', new Blob([JSON.stringify({ key: desktopKey, action: 'close' })], { type: 'application/json' }));
+  });
+  network();
+}
+
+
+

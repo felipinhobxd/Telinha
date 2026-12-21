@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod desktop;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -225,6 +227,8 @@ async fn headers(req: axum::extract::Request, next: Next) -> Response {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let desktop =
+        cfg!(windows) && env::var_os("PORT").is_none() && !env::args().any(|arg| arg == "--server");
     let bind = env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
     let port = env::var("PORT")
         .unwrap_or_else(|_| "8787".into())
@@ -280,22 +284,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(DefaultBodyLimit::max(32 * 1024))
         .layer(middleware::from_fn(headers))
         .with_state(app);
-    let listener = tokio::net::TcpListener::bind((bind.as_str(), port)).await?;
+    let listener = tokio::net::TcpListener::bind(if desktop {
+        ("127.0.0.1", 0)
+    } else {
+        (bind.as_str(), port)
+    })
+    .await?;
     println!(
         "TelaLink aberto em http://localhost:{}",
         listener.local_addr()?.port()
     );
-    #[cfg(windows)]
-    if env::args().any(|arg| arg == "--abrir") {
-        let url = format!("http://localhost:{}", listener.local_addr()?.port());
-        if std::process::Command::new("explorer.exe")
-            .arg(&url)
-            .spawn()
-            .is_err()
-        {
-            eprintln!("Abra {url} no navegador.");
-        }
-    }
+    let router = if desktop {
+        let key = token().map_err(|_| "Falha ao iniciar")?;
+        desktop::launch(router, listener.local_addr()?.port(), key)?
+    } else {
+        router
+    };
     axum::serve(listener, router).await?;
     Ok(())
 }

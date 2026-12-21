@@ -4,26 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#11121a">
-  <title>TelaLink</title>
+  <title>Telinha</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark" aria-hidden="true">▰</span> TelaLink</div>
+    <div class="brand"><span class="mark" aria-hidden="true"></span> Telinha</div>
     <span class="status" id="status" role="status">Pronto para transmitir</span>
   </header>
   <main>
     <section class="heading">
-      <h1 id="title">Compartilhe sua tela</h1>
-      <p id="description">Mostre um jogo, uma janela ou a tela inteira para até quatro amigos.</p>
+      <h1 id="title">Sala de transmissão</h1>
+      <p id="description">Compartilhe um jogo, uma janela ou a tela inteira com até quatro amigos.</p>
     </section>
     <div class="layout">
       <section class="stage" aria-label="Vídeo">
         <video id="video" autoplay playsinline muted hidden></video>
         <div id="placeholder" class="placeholder">
-          <span class="monitor" aria-hidden="true"></span>
-          <strong id="placeholderTitle">Sua prévia aparece aqui</strong>
+          <canvas id="landscape" width="480" height="270" aria-hidden="true"></canvas>
+          <strong id="placeholderTitle">Escolha uma tela para começar</strong>
         </div>
         <div id="stageBar" class="stage-bar" hidden>
           <span id="metrics"></span>
@@ -32,7 +32,7 @@
         </div>
       </section>
       <aside class="panel">
-        <h2 id="panelTitle">Transmissão</h2>
+        <h2 id="panelTitle">Configurações</h2>
         <div id="hostSettings">
           <label for="quality">Qualidade</label>
           <select id="quality">
@@ -41,7 +41,11 @@
             <option value="text">1080p · 30 FPS</option>
             <option value="basic">720p · 30 FPS</option>
           </select>
-          <label class="check"><input id="audio" type="checkbox" checked> Pedir áudio da tela</label>
+          <label class="check"><input id="audio" type="checkbox" checked> Incluir áudio da tela</label>
+        </div>
+        <div id="network" hidden>
+          <label for="internet" class="check"><input type="checkbox" id="internet"> Convite pela internet</label>
+          <p class="hint" id="networkStatus">Só neste PC. Ative para gerar um link via Cloudflare.</p>
         </div>
         <button id="start" class="primary">Compartilhar tela</button>
         <button id="stop" class="subtle" hidden>Encerrar</button>
@@ -51,11 +55,13 @@
           <button id="copy" class="subtle">Copiar link</button>
         </div>
         <p id="viewers" class="hint" hidden></p>
-        <p id="hint" class="hint">Envie o mesmo link para até quatro amigos assistirem.</p>
+        <p id="hint" class="hint">O convite aparece depois que você escolher a tela.</p>
         <p id="error" role="alert" hidden></p>
       </aside>
     </div>
   </main>
 </body>
 </html>
+
+
 

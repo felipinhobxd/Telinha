@@ -1,5 +1,8 @@
-name: Rust
-on: [push, pull_request]
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -9,13 +12,38 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo fmt --check
       - run: cargo build --release --locked
-      - name: Montar pacote Windows
+      - name: Montar versão portátil
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist
-          Copy-Item -Path target/release/telalink.exe,Iniciar.bat,Abrir-para-amigos.bat,README.md -Destination dist
+          Copy-Item target/release/telalink.exe Telinha.exe
+          Copy-Item -Path Telinha.exe,README.md -Destination dist
+          $url = 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe'
+          Invoke-WebRequest $url -OutFile dist/cloudflared.exe
+          if ((Get-FileHash dist/cloudflared.exe).Hash -ne '6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264') {
+            throw 'Falha na verificação do cloudflared.'
+          }
+          Invoke-WebRequest https://raw.githubusercontent.com/cloudflare/cloudflared/2026.12.2/LICENSE -OutFile dist/LICENSE-cloudflared.txt
+          Compress-Archive -Path dist/* -DestinationPath Telinha-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: TelaLink-Windows
-          path: dist/
+          name: Telinha
+          path: |
+            Telinha.exe
+            Telinha-Windows-x64.zip
           if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release v1.0.0 ')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Telinha
+      - name: Publicar para Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.0 Telinha.exe Telinha-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Telinha 1.0.0 para Windows" --notes "Baixe Telinha-Windows-x64.zip, extraia a pasta e abra Telinha.exe. Ative Convite pela internet para compartilhar com até quatro amigos. O pacote inclui o cloudflared oficial. O EXE avulso requer cloudflared instalado para convites pela internet."
