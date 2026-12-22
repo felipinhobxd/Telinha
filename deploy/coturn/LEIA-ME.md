@@ -2,13 +2,14 @@
 
 Por que: sem TURN, o compartilhamento de tela do Telinha **quebra atrás de NAT
 simétrico / CGNAT** (o padrão em 4G e muitas redes domésticas). A edge function
-`turn` do Telinha suporta dois modos; este é o **MODO A** (coturn próprio), que
+`turn` do Telinha suporta três modos; este é o **MODO A** (coturn próprio), que
 não depende de cartão de crédito nem de serviços pagos:
 
 | Modo | Como | Custo |
 |---|---|---|
 | **A — coturn** (este guia, tem precedência) | Secrets `COTURN_SECRET` + `COTURN_HOST` | R$0 |
-| B — Cloudflare TURN | Secrets `TURN_KEY_ID` + `TURN_API_TOKEN` | R$0 (conta grátis) |
+| M — Metered Open Relay (sem VPS) | Secret `METERED_TURN_API` | R$0 (20 GB/mês) |
+| B — Cloudflare TURN | Secrets `TURN_KEY_ID` + `TURN_API_TOKEN` | cota grátis (cadastro requer cartão) |
 
 ## Arquivos desta pasta
 
@@ -16,11 +17,14 @@ não depende de cartão de crédito nem de serviços pagos:
 - `docker-compose.yml` — sobe o coturn com `network_mode: host`.
 - `.env.example` — modelo do `.env` com o segredo compartilhado.
 
-## 1. Escolha o VPS (R$0)
+## 1. Escolha a máquina (R$0)
 
-- **Oracle Cloud "Always Free"** (recomendado): até **4 OCPU ARM + 24 GB RAM + 200 GB**,
-  para sempre, R$0. Escolha Ubuntu 22.04/24.04 (aarch64). A imagem oficial
-  `coturn/coturn` tem build **arm64**.
+Funciona em **qualquer máquina Linux com Docker** que tenha IP público/IPv6 ou permita
+redirecionamento de portas — um PC seu, de um amigo, ou um VPS. Este guia usa como exemplo
+o **Oracle Cloud "Always Free"**: até **4 OCPU ARM + 24 GB RAM + 200 GB**, para sempre, R$0
+(⚠️ o cadastro Oracle costuma pedir cartão para verificação de identidade — sem ele, use
+uma máquina própria). Escolha Ubuntu 22.04/24.04 (aarch64). A imagem oficial
+`coturn/coturn` tem build **arm64**.
   - ⚠️ A Oracle pode **reciclar instâncias Always Free ociosas** (baixo uso de CPU/memória
     por ~7 dias). Para um uso leve e intermitente de TURN, normalmente não há problema,
     mas é um risco conhecido do free tier.

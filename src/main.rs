@@ -512,7 +512,7 @@ mod tests {
     }
 
     async fn send_answer(app: &App, room: &Value, generation: &str, key: &Value) {
-        call(
+        let _ = call(
             app,
             "signal",
             json!({
@@ -600,7 +600,7 @@ mod tests {
         assert_eq!(full.0, StatusCode::TOO_MANY_REQUESTS);
         // O anfitrião confirma tudo; a fila pendente esvazia e o envio volta a funcionar.
         let ack = json!({"id":room["id"], "key":room["key"], "offsets": offsets(&generation, 96)});
-        call(&app, "state", ack).await.unwrap();
+        let _ = call(&app, "state", ack).await.unwrap();
         send_answer(&app, &room, &generation, &viewer["key"]).await;
     }
 

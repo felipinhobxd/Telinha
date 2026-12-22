@@ -105,12 +105,10 @@ fn spawn_connector(
                 if let Some(name) = word
                     .strip_prefix("https://")
                     .and_then(|s| s.strip_suffix(".trycloudflare.com"))
+                    && !name.is_empty()
+                    && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 {
-                    if !name.is_empty()
-                        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                    {
-                        address = Some(word.to_owned());
-                    }
+                    address = Some(word.to_owned());
                 }
             }
             if registered && address.is_some() {

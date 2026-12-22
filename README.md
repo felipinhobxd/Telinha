@@ -29,7 +29,7 @@ O site é estático e não precisa de Vercel nem da conta de ninguém: ele é pu
 
 ### TURN
 
-Para atravessar CGNAT (comum em 4G e operadora) e NAT restrito é preciso um servidor TURN; só STUN é limitado. Opções 100% grátis: coturn próprio em VPS Oracle Cloud Always Free (R$0), Cloudflare Realtime TURN dentro da cota gratuita mensal, ou apenas STUN. A edge function `turn` do seu projeto Supabase emite as credenciais e valida sala e quota no banco. Credenciais temporárias duram dez minutos, com limite de seis emissões por identidade por minuto. Detalhes, preços reais e segredos em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md).
+Para atravessar CGNAT (comum em 4G e operadora) e NAT restrito é preciso um servidor TURN; só STUN é limitado. Opções 100% grátis: Metered Open Relay (TURN público, 20 GB/mês, sem VPS nem cartão), coturn em máquina própria, Cloudflare Realtime TURN dentro da cota gratuita mensal (requer cartão), ou apenas STUN. A edge function `turn` do seu projeto Supabase emite as credenciais e valida sala e quota no banco. Credenciais temporárias duram dez minutos, com limite de seis emissões por identidade por minuto. Detalhes, preços reais e segredos em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md).
 
 ### Windows e releases
 

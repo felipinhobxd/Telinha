@@ -4,10 +4,13 @@
 //   estiverem definidos, as credenciais são geradas LOCALMENTE (mecanismo REST API
 //   do coturn: username = "<exp unix>:<userId>", password = base64(HMAC-SHA1(secret, username)))
 //   sem NENHUMA chamada a serviço externo. Ver deploy/coturn/ para subir o servidor.
+// MODO M (R$0, sem VPS nem cartão) — Metered Open Relay (TURN público grátis, 20 GB/mês):
+//   com METERED_TURN_API (URL completa da REST API de credenciais do dashboard Metered)
+//   a função revalida usuário/sala/quota e repassa o array iceServers que a API devolve.
 // MODO B — Cloudflare Calls TURN (rtc.live.cloudflare.com), com as chaves da própria
-//   conta gratuita do usuário (TURN_KEY_ID + TURN_API_TOKEN).
-// Sem nenhum dos dois → 503 { code: 'misconfigured' } e o app cai para STUN-only.
-// MODO A tem precedência quando configurado.
+//   conta gratuita do usuário (TURN_KEY_ID + TURN_API_TOKEN; cadastro requer cartão).
+// Sem nenhum configurado → 503 { code: 'misconfigured' } e o app cai para STUN-only.
+// Precedência quando vários estiverem configurados: A (coturn) → M (Metered) → B (Cloudflare).
 //
 // Erros são JSON { "error": <msg pt-BR>, "code": <código> }, com code em:
 //   unauthorized (401) | forbidden (403) | rate_limited (429) | misconfigured (503) | upstream (502).
@@ -42,7 +45,7 @@ const ERRORS: Record<number, { code: string; error: string }> = {
   503: {
     code: 'misconfigured',
     error:
-      'Servidor TURN não configurado. Defina COTURN_SECRET+COTURN_HOST (coturn self-hosted, grátis) ou TURN_KEY_ID+TURN_API_TOKEN (Cloudflare).',
+      'Servidor TURN não configurado. Defina METERED_TURN_API (Metered Open Relay, grátis sem VPS), COTURN_SECRET+COTURN_HOST (coturn self-hosted) ou TURN_KEY_ID+TURN_API_TOKEN (Cloudflare).',
   },
   502: { code: 'upstream', error: 'Provedor TURN indisponível. Tente novamente em instantes.' },
 };
@@ -119,6 +122,27 @@ Deno.serve(async req => {
           credential,
         }],
       });
+    }
+
+    // ---------- MODO M: Metered Open Relay (TURN público grátis, 20 GB/mês) ----------
+    // METERED_TURN_API = URL completa copiada do dashboard Metered (Open Relay → REST API),
+    // ex.: https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=...
+    // A resposta já traz os iceServers prontos (array puro ou { iceServers }); a função só
+    // revalida usuário/sala/quota (código acima) e repassa — nenhum segredo vai ao frontend.
+    const meteredUrl = (Deno.env.get('METERED_TURN_API') ?? '').trim();
+    if (meteredUrl) {
+      let meteredResponse: Response;
+      try {
+        meteredResponse = await fetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
+      } catch {
+        return fail(502, 'Provedor TURN (Metered Open Relay) inacessível. Tente novamente.');
+      }
+      if (meteredResponse.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
+      if (!meteredResponse.ok) return fail(502, 'Provedor TURN (Metered) retornou erro ' + meteredResponse.status + '.');
+      const meteredData = await meteredResponse.json().catch(() => null);
+      const list = Array.isArray(meteredData) ? meteredData : meteredData?.iceServers;
+      if (!Array.isArray(list) || list.length === 0) return fail(502, 'Resposta inválida do provedor TURN (Metered).');
+      return reply(200, { iceServers: list });
     }
 
     // ---------- MODO B: Cloudflare Calls TURN (conta gratuita própria) ----------
