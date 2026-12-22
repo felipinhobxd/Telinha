@@ -30,4 +30,66 @@ try {
   await call(host,'deny',seats[4]);
   assert.equal((await call(viewers[4],'state',seats[4])).status,'denied');
   console.log('OK • amigos, moderação, isolamento, limite, TURN e tamanho');
+
+  // Exclusão de conta: perfil, amizades, salas propias e assentos desaparecem.
+  const leaver=users[5];
+  await call(leaver,'profile',{name:'Efêmero'});
+  const temp=await call(leaver,'create');
+  await call(leaver,'delete_account');
+  assert.equal((await call(leaver,'contacts')).me,null);
+  const leftovers=await db.query(
+    'select (select count(*) from telinha.profiles where uid=$1) p, (select count(*) from telinha.rooms where id=$2) r, (select count(*) from telinha.seats where room=$2) s',
+    [leaver,temp.id]);
+  assert.equal(leftovers.rows[0].p,0);
+  assert.equal(leftovers.rows[0].r,0);
+  assert.equal(leftovers.rows[0].s,0);
+  console.log('OK • exclusão de conta remove perfil, amizades, salas e assentos');
+
+  // Recusar permite nova solicitação; expulsar mantém a identidade bloqueada na sala.
+  const rejoin=users[4];
+  const again=await call(rejoin,'join',room);
+  assert.ok(again.generation && again.generation!==seats[4].generation,'recusado pode pedir entrada de novo');
+  const reApproved={...room,...await call(rejoin,'join',room)};
+  await call(host,'approve',reApproved);
+  await call(host,'kick',reApproved);
+  await assert.rejects(call(rejoin,'join',room),/removido desta sala/);
+  console.log('OK • recusa permite reentrada; expulsão bloqueia a identidade na sala');
+
+  // ACK da sinalização: prefixos confirmados são removidos e offsets regredidos não reentregam.
+  const ackSeat={...room,...await call(viewers[1],'join',room)};
+  await call(host,'approve',ackSeat);
+  const answer={type:'answer',data:{type:'answer',sdp:'v1'}};
+  await call(viewers[1],'signal',{...ackSeat,signal:answer});
+  await call(viewers[1],'signal',{...ackSeat,signal:answer});
+  const gen=ackSeat.generation;
+  const peerOf=result=>result.peers.find(peer=>peer.generation===gen);
+  let state=await call(host,'state',{...ackSeat,offsets:{[gen]:1}});
+  assert.equal(peerOf(state).signals.length,1,'entrega apenas o sinal não confirmado');
+  const pending=await db.query('select count(*) n from telinha.signals where seat=$1',[gen]);
+  assert.equal(pending.rows[0].n,1,'prefixo confirmado foi removido do banco');
+  state=await call(host,'state',{...ackSeat,offsets:{[gen]:0}});
+  assert.equal(peerOf(state).signals.length,1,'offset regredido reentrega o restante sem recriar o removido');
+  state=await call(host,'state',{...ackSeat,offsets:{[gen]:2}});
+  assert.equal(peerOf(state).signals.length,0,'tudo confirmado entrega vazio');
+  console.log('OK • ACK remove sinais confirmados e offsets regredidos não duplicam nem perdem');
+
+  // O limite de 128 vale para a fila pendente; após o consumo, o envio volta a funcionar.
+  const flood={...room,...await call(viewers[2],'join',room)};
+  await call(host,'approve',flood);
+  const candidate={type:'ice',data:{candidate:'candidate:1'}};
+  for(let i=0;i<128;i++) await call(viewers[2],'signal',{...flood,signal:candidate});
+  await assert.rejects(call(viewers[2],'signal',{...flood,signal:candidate}),/Limite de sinais/);
+  await call(host,'state',{...flood,offsets:{[flood.generation]:128}});
+  await call(viewers[2],'signal',{...flood,signal:candidate});
+  console.log('OK • limite de sinais considera só a fila pendente e se libera após o consumo');
+
+  // Expiração: sala vencida encerra as operações; sinais antigos são alvo da limpeza periódica.
+  const expiring=await call(host,'create');
+  const expSeat={...expiring,...await call(viewers[3],'join',expiring)};
+  await db.query("update telinha.rooms set expires=now()-interval '1 second' where id=$1",[expiring.id]);
+  assert.equal((await call(viewers[3],'state',expSeat)).ended,true);
+  await db.query("update telinha.signals set created_at=now()-interval '31 minutes' where seat=$1",[flood.generation]);
+  const purged=await db.query("delete from telinha.signals where created_at < now() - interval '30 minutes'");
+  assert.ok(purged.rowCount>0,'limpeza periódica encontra sinais antigos');
+  console.log('OK • expiração de sala e limpeza de sinais antigos');
 } finally {await db.close()}

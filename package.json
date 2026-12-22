@@ -9,8 +9,13 @@
     "pngjs": "7.0.0"
   },
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/access.mjs && node tests/browser.mjs"
+    "test": "node tests/access.mjs && node tests/browser.mjs",
+    "test:db": "node tests/access.mjs",
+    "test:browser": "node tests/browser.mjs"
   }
 }

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11121a">
+  <meta name="theme-color" content="#111117">
   <title>Telinha</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="top">
@@ -26,6 +26,7 @@
       <button class="subtle" id="code"></button>
       <form id="addFriend" class="row"><input id="friendCode" required placeholder="Código do amigo" aria-label="Código do amigo"><button class="primary">Adicionar</button></form>
       <div id="friends"></div>
+      <button type="button" id="deleteAccount" class="subtle">Apagar meu perfil e dados</button>
     </section>
     <p role="alert" id="socialError"></p>
   </dialog>
@@ -36,7 +37,7 @@
     </section>
     <div class="layout">
       <section class="stage" aria-label="Vídeo">
-        <video id="video" autoplay playsinline muted hidden></video>
+        <video id="video" autoplay playsinline muted hidden aria-label="Transmissão de tela compartilhada"></video>
         <div id="placeholder" class="placeholder">
           <canvas id="landscape" width="480" height="270" aria-hidden="true"></canvas>
           <strong id="placeholderTitle">Escolha uma tela para começar</strong>
@@ -52,6 +53,7 @@
         <div id="hostSettings">
           <label for="quality">Qualidade</label>
           <select id="quality">
+            <option value="auto">Automática · adapta a cada amigo</option>
             <option value="smooth">1080p · 60 FPS</option>
             <option value="light">720p · 60 FPS</option>
             <option value="text">1080p · 30 FPS</option>

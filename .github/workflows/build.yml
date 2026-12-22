@@ -1,34 +1,65 @@
 name: Telinha
 on:
   push:
+    branches: [main, master]
     tags: ['v*']
   pull_request:
 permissions:
   contents: read
 jobs:
-  windows:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+  web:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
+          cache: npm
       - run: npm ci
-      - run: cargo fmt --check
-      - run: cargo test --locked
       - run: npm test
+      - name: Conferir build hospedado com dados fictícios
+        env:
+          SUPABASE_URL: https://projeto-teste.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_verificacao
+        run: node build.mjs
+  windows:
+    if: github.event_name == 'push'
+    needs: [rust, web]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node icons.mjs
       - name: Compilar lançador
         shell: pwsh
         env:
           TELINHA_SITE: ${{ vars.TELINHA_SITE }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:TELINHA_SITE -notmatch '^https://[a-z0-9-]+(\.[a-z0-9-]+)+/?$') {
-            throw 'Defina TELINHA_SITE com o domínio HTTPS validado antes de criar a tag.'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:TELINHA_SITE -notmatch '^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/[A-Za-z0-9._~%/-]*)?$') {
+            throw 'Defina TELINHA_SITE com a URL HTTPS do site (ex.: https://felipinhobxd.github.io/Telinha/) antes de criar a tag.'
           }
+          cargo test --manifest-path launcher/Cargo.toml --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --manifest-path launcher/Cargo.toml --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item launcher/target/release/telinha.exe Telinha.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref_type == 'tag'
         with:
           name: Windows
@@ -36,12 +67,12 @@ jobs:
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-latest
     needs: windows
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Windows
       - name: Criar release da tag

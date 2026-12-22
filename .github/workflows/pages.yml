@@ -1,0 +1,80 @@
+# =============================================================================
+# GitHub Pages — deploy do site Telinha (100% grátis, repositório público)
+#
+# HABILITAR UMA ÚNICA VEZ no repositório:
+#   Settings → Pages → Build and deployment → Source: "GitHub Actions"
+#
+# URL resultante: https://felipinhobxd.github.io/Telinha/
+#   Atenção: o site roda em SUBCAMINHO (/Telinha/) — o build (build.mjs)
+#   já gera paths relativos, então funciona sem configuração extra.
+#
+# Variáveis de build (Settings → Secrets and variables → Actions → Variables):
+#   - SUPABASE_URL              ex.: https://SEU-PROJETO.supabase.co
+#   - SUPABASE_PUBLISHABLE_KEY  chave publishable pública (sb_publishable_...)
+# Nomes EXATOS exigidos pelo build.mjs em BUILD-TIME. São valores públicos
+# (a segurança do Supabase é garantida pelas políticas RLS), por isso vivem
+# em "Variables" e não em "Secrets". Se não existirem, o job falha com
+# mensagem clara antes de tentar o build.
+# =============================================================================
+
+name: Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Um deploy por vez no ambiente github-pages; um deploy em andamento não é
+# cancelado (prática recomendada pelo GitHub Pages) e o próximo aguarda.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Validar variáveis obrigatórias (SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY não estão definidas."
+            echo "Cadastre-as em Settings → Secrets and variables → Actions → Variables (são valores públicos do projeto Supabase)."
+            exit 1
+          fi
+
+      - name: Build do site (gera dist/)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: npm run build
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,35 @@
+# coturn (TURN self-hosted) — opção 100% grátis do Telinha.
+#
+# Imagem OFICIAL e mantida: coturn/coturn (multi-arch: amd64 e arm64 — serve para
+# o Always Free ARM da Oracle). NÃO use instrumentisto/coturn: foi arquivado/descontinuado.
+#
+# network_mode: host é recomendado — o relay abre a faixa de portas min-port..max-port
+# diretamente na rede do VPS (mapear dezenas de portas via Docker é lento/quebradiço).
+# Com host, NÃO use a chave "ports:" — o contêiner já usa as portas do próprio host.
+#
+# Segredo: definido em .env (ao lado deste arquivo; veja .env.example) e passado
+# pela linha de comando abaixo. O turnserver.conf deixa static-auth-secret
+# COMENTADO de propósito: o coturn soma todos os segredos informados, então manter
+# um valor no conf além deste criaria um segundo segredo válido.
+
+services:
+  coturn:
+    image: coturn/coturn:4-alpine
+    container_name: telinha-coturn
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      # TLS (turns:5349) — descomente após gerar certs (ver LEIA-ME.md):
+      # - ./certs:/etc/coturn/certs:ro
+    command:
+      # Reproduz o CMD padrão da imagem + o segredo. O "$$" escapado vira "$" dentro
+      # do contêiner, e o entrypoint da imagem avalia "$(detect-external-ip)" lá dentro
+      # (descobre o IP PÚBLICO via DNS — funciona inclusive no Oracle Cloud, NAT 1:1).
+      # Para fixar manualmente, use a env REAL_EXTERNAL_IP (lida pelo mesmo script).
+      - --log-file=stdout
+      - --external-ip=$$(detect-external-ip)
+      - '--static-auth-secret=${COTURN_SECRET:?Defina COTURN_SECRET no .env}'
+    # Para fixar o IP externo manualmente (alternativa ao detect-external-ip):
+    # environment:
+    #   REAL_EXTERNAL_IP: 200.201.202.203

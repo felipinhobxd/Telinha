@@ -398,7 +398,7 @@ checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 
 [[package]]
 name = "telalink"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "axum",
  "base64",
