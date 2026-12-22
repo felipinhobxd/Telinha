@@ -171,9 +171,7 @@ async fn api(
     }
     let mut rooms = app.rooms.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
-    if action == "create"
-        && app.desktop_key.as_ref().is_some_and(|key| *key != body.key)
-    {
+    if action == "create" && app.desktop_key.as_ref().is_some_and(|key| *key != body.key) {
         return Err(failure(
             StatusCode::FORBIDDEN,
             "Crie a sala no aplicativo Telinha.",
@@ -566,9 +564,7 @@ mod tests {
             .0;
         let generation = viewer["generation"].as_str().unwrap();
         for _ in 0..2 {
-            let _ = send_answer(&app, &room, generation, &viewer["key"])
-                .await
-                .unwrap();
+            send_answer(&app, &room, generation, &viewer["key"]).await;
         }
         let mut query = json!({"id":room["id"], "key":room["key"]});
         query["offsets"] = offsets(generation, 1);
@@ -596,20 +592,16 @@ mod tests {
             .0;
         let generation = viewer["generation"].as_str().unwrap().to_string();
         for _ in 0..96 {
-            let _ = send_answer(&app, &room, &generation, &viewer["key"])
-                .await
-                .unwrap();
+            send_answer(&app, &room, &generation, &viewer["key"]).await;
         }
-        let full = send_answer(&app, &room, &generation, &viewer["key"])
+        let full = send_answer_result(&app, &room, &generation, &viewer["key"])
             .await
             .unwrap_err();
         assert_eq!(full.0, StatusCode::TOO_MANY_REQUESTS);
         // O anfitrião confirma tudo; a fila pendente esvazia e o envio volta a funcionar.
         let ack = json!({"id":room["id"], "key":room["key"], "offsets": offsets(&generation, 96)});
-        let _ = call(&app, "state", ack).await.unwrap();
-        let _ = send_answer(&app, &room, &generation, &viewer["key"])
-            .await
-            .unwrap();
+        call(&app, "state", ack).await.unwrap();
+        send_answer(&app, &room, &generation, &viewer["key"]).await;
     }
 
     #[tokio::test]
