@@ -7,7 +7,7 @@ O projeto original é [`nathanlr1212/Telinha`](https://github.com/nathanlr1212/T
 
 | Versão | Estado | Onde roda |
 |---|---|---|
-| **Hospedada (principal)** | Em validação com o dono da infraestrutura | Site estático (Vercel, Netlify ou GitHub Pages) + Supabase + Cloudflare TURN |
+| **Hospedada (principal)** | GitHub Pages (100% grátis) | Site estático (GitHub Pages; alternativas: Netlify, Cloudflare Pages, Vercel) + Supabase + TURN (Metered/coturn/Cloudflare) |
 | **Portátil Windows (launcher)** | 2.0 — abre o site hospedado em janela própria | Executável `Telinha.exe` |
 | **Servidor local (legado)** | Mantido durante a transição; salas em memória | `cargo run -- --server` (Axum + Cloudflare Quick Tunnel) |
 
@@ -56,11 +56,11 @@ O que cada camada cobre de verdade:
 
 ## Configuração externa (exige o dono da infraestrutura)
 
-Nada disto pode ser validado só com os testes locais — o passo a passo completo está em [`docs/OPERACOES.md`](docs/OPERACOES.md):
+Nada disto pode ser validado só com os testes locais — o passo a passo completo está em [`docs/OPERACOES.md`](docs/OPERACOES.md) e [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md):
 
-1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das três migrations, Realtime privado, cron ativo.
-2. **Hospedagem**: Vercel (ou Netlify/Pages) com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` — valores públicos, somente isso no frontend.
-3. **Cloudflare TURN**: secrets `TURN_KEY_ID`, `TURN_API_TOKEN` e `SITE_ORIGIN` na Edge Function `turn`.
+1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das **quatro** migrations, Realtime privado, cron ativo.
+2. **Hospedagem**: GitHub Pages (Settings → Pages → Source: "GitHub Actions") com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` — valores públicos, somente isso no frontend. Alternativas: Netlify, Cloudflare Pages, Vercel (ver [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)).
+3. **TURN**: uma das opções — coturn (secrets `COTURN_SECRET` + `COTURN_HOST`, ver [`deploy/coturn/LEIA-ME.md`](deploy/coturn/LEIA-ME.md)), Metered Open Relay (secret `METERED_TURN_API`, ver seção 4A de [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)), ou Cloudflare (secrets `TURN_KEY_ID`, `TURN_API_TOKEN`), além de `SITE_ORIGIN` na Edge Function `turn`.
 
 **Validação que exige infraestrutura real** (não coberta por mocks): conexão via relay TURN de verdade, ICE restart trocando de rede (Wi‑Fi ↔ cabo), áudio estéreo em duas redes diferentes e iOS Safari (tela cheia, instalação PWA). Registre os resultados em `edge://webrtc-internals`.
 
@@ -68,7 +68,7 @@ Nada disto pode ser validado só com os testes locais — o passo a passo comple
 
 ```powershell
 node icons.mjs                     # gera dist/telinha.ico
-$env:TELINHA_SITE = 'https://seu-dominio'   # HTTPS exato, sem barra final
+$env:TELINHA_SITE = 'https://felipinhobxd.github.io/Telinha/'   # HTTPS exato; com ou sem subcaminho
 cargo build --release --locked --manifest-path launcher/Cargo.toml
 # launcher/target/release/telinha.exe
 ```
@@ -84,7 +84,7 @@ Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHu
 ```
 web/            # interface (app.js, cloud.js, style.css, sw.js, manifest)
 supabase/
-  migrations/   # 3 migrations: núcleo, amizades, ACK de sinalização + hardening
+  migrations/   # 4 migrations: núcleo, amizades, ACK de sinalização, hardening
   functions/turn/  # Edge Function: credenciais TURN temporárias
 tests/          # db.mjs (harness PGlite), access.mjs, browser.mjs
 src/            # servidor legado Rust (main.rs, desktop.rs)
