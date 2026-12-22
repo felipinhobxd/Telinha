@@ -4,5 +4,6 @@ node_modules/
 supabase/.temp/
 .vercel/
 .env*
+!deploy/coturn/.env.example
 dist/
 launcher/target/
