@@ -28,6 +28,26 @@ export async function call(op, args = {}) {
   return data;
 }
 
+// Saída durante o fechamento da página: keepalive dá ao navegador a melhor chance de
+// entregar a remoção do assento, evitando espectadores fantasma por até 3 minutos.
+export async function bye(op, args = {}) {
+  const session = (await db.auth.getSession()).data.session;
+  if (!session) return;
+  await fetch(process.env.SUPABASE_URL + '/rest/v1/rpc/telinha_room', {
+    method: 'POST', keepalive: true,
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: process.env.SUPABASE_PUBLISHABLE_KEY,
+      Authorization: 'Bearer ' + session.access_token,
+    },
+    body: JSON.stringify({op, args}),
+  }).catch(() => {});
+}
+
+export async function signOut() {
+  await db.auth.signOut();
+}
+
 export async function ice(current) {
   if (current.turnUntil > Date.now()) return current.iceServers;
   if (!current.loadingTurn) {

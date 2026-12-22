@@ -5,6 +5,14 @@ const profiles = {
   text: [1920, 1080, 30, 8_000_000, 'detail'],
   basic: [1280, 720, 30, 4_000_000, 'motion'],
 };
+// Níveis do modo automático: escala de resolução, bitrate e FPS relativos ao perfil base.
+// A adaptação é por conexão (via setParameters), sem renegociar nem afetar os outros espectadores.
+const autoSteps = [
+  { scale: 1, rate: 1, fps: 1 },
+  { scale: 1.5, rate: 0.65, fps: 1 },
+  { scale: 2, rate: 0.45, fps: 0.75 },
+  { scale: 3, rate: 0.3, fps: 0.6 },
+];
 const invitation = new URLSearchParams(location.hash.slice(1)).get('sala');
 const video = $('video');
 let session;
@@ -78,10 +86,10 @@ function showVideo(stream) {
   else video.controls = false;
 }
 
-function closePeer(current, generation) {
+function closePeer(current, generation, silent = false) {
   const connection = current.peers.get(generation);
   current.peers.delete(generation);
-  if (connection?.control?.readyState === 'open') connection.control.send('bye');
+  if (!silent && connection?.control?.readyState === 'open') connection.control.send('bye');
   clearTimeout(connection?.retry);
   connection?.pc.close();
   if (!current.stream) showVideo(null);
@@ -90,7 +98,7 @@ function closePeer(current, generation) {
 
 function estimate() {
   const n = Math.max(1, session?.peers.size || 0);
-  const rate = profiles[$('quality').value][3] / 1e6 + ($('audio').checked ? .128 : 0);
+  const rate = (profiles[$('quality').value] || profiles.smooth)[3] / 1e6 + ($('audio').checked ? .128 : 0);
   $('upload').textContent = 'Upload recomendado para ' + n + (n === 1 ? ' pessoa' : ' pessoas') +
     ' • ' + Math.ceil(rate * n * 1.15) + ' Mbps';
 }
@@ -122,7 +130,8 @@ function end(message = '') {
   for (const generation of current.peers.keys()) closePeer(current, generation);
   $('viewers').hidden = true;
   current.stream?.getTracks().forEach(track => track.stop());
-  void request(current, 'leave', {}, true).catch(() => {});
+  // No modo hospedado, usa keepalive para o servidor remover o assento mesmo durante o fechamento da página.
+  void (hosted ? cloud.bye('leave', {}) : request(current, 'leave', {}, true)).catch(() => {});
   showVideo(null);
   $('invite').hidden = true;
   $('stop').hidden = true;
@@ -138,12 +147,13 @@ function peerError(current, connection, issue) {
   error(issue.message || 'Falha na comunicação entre os PCs.');
 }
 
-async function configureSender(sender, profile) {
+async function applyEncoding(sender, profile, step = autoSteps[0]) {
   const [, , fps, maxBitrate, hint] = profile;
   const params = sender.getParameters();
   if (!params.encodings?.length) params.encodings = [{}];
-  params.encodings[0].maxBitrate = maxBitrate;
-  params.encodings[0].maxFramerate = fps;
+  params.encodings[0].maxBitrate = Math.round(maxBitrate * step.rate);
+  params.encodings[0].maxFramerate = Math.round(fps * step.fps);
+  params.encodings[0].scaleResolutionDownBy = step.scale;
   params.degradationPreference = hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
   await sender.setParameters(params);
 }
@@ -158,7 +168,8 @@ $('quality').onchange = async event => {
   if (!current?.stream) return;
   const select = event.target;
   select.disabled = true;
-  const profile = profiles[select.value];
+  // 'auto' mantém a captura atual e devolve cada conexão ao nível máximo; o controlador assume a partir daí.
+  const profile = profiles[select.value] || current.profile;
   const track = current.stream.getVideoTracks()[0];
   try {
     await track.applyConstraints(captureLimits(profile));
@@ -167,7 +178,7 @@ $('quality').onchange = async event => {
     track.contentHint = profile[4];
     const senders = [...current.peers.values()].flatMap(peer => peer.pc.getSenders())
       .filter(sender => sender.track === track);
-    const results = await Promise.allSettled(senders.map(sender => configureSender(sender, profile)));
+    const results = await Promise.allSettled(senders.map(sender => applyEncoding(sender, profile)));
     if (session === current) {
       error(results.some(result => result.status === 'rejected')
         ? 'Algumas conexões mantiveram os limites anteriores.' : '');
@@ -217,8 +228,16 @@ function recover(current, connection) {
     const { pc, generation } = connection;
     if (session !== current || current.peers.get(generation) !== connection || pc.connectionState === 'connected') return;
     if (connection.attempts >= 3) {
-      if (invitation) end('Conexão perdida. Entre novamente.');
-      else error('Um espectador perdeu a conexão. Peça para entrar novamente.');
+      if (invitation) return end('Conexão perdida. Entre novamente.');
+      // O anfitrião reconstrói a conexão do zero (novo peer + nova oferta) antes de desistir,
+      // sem encerrar a sessão do espectador e sem obrigá-lo a criar outra sala.
+      if ((current.rebuilds.get(generation) || 0) < 2) {
+        current.rebuilds.set(generation, (current.rebuilds.get(generation) || 0) + 1);
+        closePeer(current, generation, true);
+        wake();
+        return;
+      }
+      error('Um espectador perdeu a conexão. Peça para entrar novamente.');
       return;
     }
     connection.attempts++;
@@ -232,7 +251,7 @@ function recover(current, connection) {
       else await connection.send('restart', {});
     } catch (issue) { peerError(current, connection, issue); }
     recover(current, connection);
-  }, connection.attempts ? 7000 : 2000);
+  }, (connection.attempts ? 7000 : 2000) + Math.random() * 800);
 }
 
 async function connect(current, generation) {
@@ -245,7 +264,10 @@ async function connect(current, generation) {
     if (session !== current) return;
   }
   const pc = new RTCPeerConnection({ iceServers: current.iceServers });
-  const connection = { pc, generation, offset: 0, queuedIce: [], sending: Promise.resolve() };
+  const connection = {
+    pc, generation, offset: 0, queuedIce: [], sending: Promise.resolve(),
+    seen: new Set(), failures: 0, auto: { level: 0, bad: 0, good: 0 },
+  };
   current.peers.set(generation, connection);
   connection.attempts = 0;
   const send = (type, data) => {
@@ -267,6 +289,7 @@ async function connect(current, generation) {
       clearTimeout(connection.retry);
       clearTimeout(connection.timeout);
       connection.attempts = 0;
+      current.rebuilds?.delete(generation);
       if (invitation) status('Assistindo ao vivo', true);
       error();
     } else if (state === 'failed' || state === 'disconnected') {
@@ -278,9 +301,21 @@ async function connect(current, generation) {
   const attachControl = channel => {
     connection.control = channel;
     channel.onmessage = ({ data }) => {
-      if (data !== 'bye' || session !== current || current.peers.get(generation) !== connection) return;
-      if (invitation) end('A transmissão foi encerrada.');
-      else closePeer(current, generation);
+      if (typeof data !== 'string' || session !== current || current.peers.get(generation) !== connection) return;
+      if (data === 'bye') {
+        if (invitation) end('A transmissão foi encerrada.');
+        else closePeer(current, generation);
+        return;
+      }
+      // Relatório de qualidade do espectador: { t:'q', l: perda de pacotes, r: RTT em segundos }.
+      if (data.charCodeAt(0) === 123) {
+        try {
+          const report = JSON.parse(data);
+          if (report.t === 'q' && Number.isFinite(+report.l) && Number.isFinite(+report.r)) {
+            connection.remote = { loss: Math.min(1, Math.max(0, +report.l)), rtt: Math.max(0, +report.r), at: Date.now() };
+          }
+        } catch { /* O canal carrega apenas 'bye' e relatórios de qualidade. */ }
+      }
     };
   };
   if (current.stream) attachControl(pc.createDataChannel('control'));
@@ -301,7 +336,7 @@ async function connect(current, generation) {
       const sender = pc.addTrack(track, current.stream);
       if (track.kind !== 'video') continue;
       preferH264(pc.getTransceivers().find(t => t.sender === sender));
-      await configureSender(sender, current.profile).catch(() => {
+      await applyEncoding(sender, current.profile).catch(() => {
         error('O navegador está usando a qualidade automática.');
       });
     }
@@ -312,18 +347,59 @@ async function connect(current, generation) {
 
 async function acceptSignal(connection, { type, data }) {
   const { pc, queuedIce, send } = connection;
-  if (type === 'restart') return offer(connection, true);
-  if (type === 'ice') {
-    if (!pc.remoteDescription) queuedIce.push(data);
-    else await pc.addIceCandidate(data);
+  if (type === 'restart') {
+    // Um pedido de reinicialização durante uma negociação em curso não pode ser perdido:
+    // guarda o pedido e executa quando a sinalização voltar ao estado estável.
+    connection.pendingRestart = true;
+    if (pc.signalingState === 'stable') {
+      connection.pendingRestart = false;
+      await offer(connection, true);
+    }
     return;
   }
-  await pc.setRemoteDescription(data);
-  for (const candidate of queuedIce.splice(0)) await pc.addIceCandidate(candidate);
-  if (type === 'offer') {
-    await pc.setLocalDescription(await pc.createAnswer());
-    await send('answer', stereo(pc.localDescription));
+  if (type === 'ice') {
+    if (!pc.remoteDescription) {
+      if (queuedIce.length < 128) queuedIce.push(data);
+    } else await pc.addIceCandidate(data);
+  } else {
+    await pc.setRemoteDescription(data);
+    for (const candidate of queuedIce.splice(0)) await pc.addIceCandidate(candidate);
+    if (type === 'offer') {
+      await pc.setLocalDescription(await pc.createAnswer());
+      await send('answer', stereo(pc.localDescription));
+    }
   }
+  if (connection.pendingRestart && pc.signalingState === 'stable') {
+    connection.pendingRestart = false;
+    await offer(connection, true);
+  }
+}
+
+// Aplica sinais em ordem, avançando o offset apenas quando o sinal foi realmente aplicado.
+// Falhas são re-tentadas no próximo ciclo (o servidor reenvia a partir do offset);
+// um sinal definitivamente quebrado é descartado após 3 tentativas e dispara recuperação,
+// para nunca travar a fila nem perder ofertas/respostas silenciosamente.
+async function applySignals(connection, signals, accept = acceptSignal) {
+  let poison = false;
+  for (const signal of signals) {
+    const key = signal.type + '|' + JSON.stringify(signal.data);
+    if (connection.seen.has(key)) { connection.offset++; continue; }
+    try {
+      await accept(connection, signal);
+    } catch {
+      connection.failures = (connection.failures || 0) + 1;
+      if (connection.failures < 3) break;
+      connection.failures = 0;
+      connection.offset++;
+      poison = true;
+      break;
+    }
+    connection.seen.add(key);
+    if (connection.seen.size > 400) connection.seen.clear();
+    connection.failures = 0;
+    connection.offset++;
+  }
+  return poison;
 }
 
 async function poll(current) {
@@ -366,14 +442,10 @@ async function poll(current) {
         }
       }
       if (session !== current) return;
-      for (const signal of signals) {
-        try {
-          await acceptSignal(connection, signal);
-        } catch (issue) {
-          peerError(current, connection, issue);
-        }
-        connection.offset++;
+      if (await applySignals(connection, signals)) {
         if (session !== current) return;
+        peerError(current, connection, { message: 'Um sinal de vídeo não pôde ser aplicado. Tentando recuperar a conexão.' });
+        recover(current, connection);
       }
     }));
     if (session === current && current.stream) updateHostStatus(current);
@@ -405,12 +477,12 @@ $('start').onclick = async () => {
   try {
     if (invitation) {
       const joined = await api('join', { id: invitation });
-      session = { ...joined, id: invitation, peers: new Map() };
+      session = { ...joined, id: invitation, peers: new Map(), rebuilds: new Map() };
       $('stop').textContent = 'Sair';
     } else {
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Abra o app em HTTPS ou em localhost usando Chrome ou Edge.');
       $('quality').disabled = true;
-      const profile = profiles[$('quality').value];
+      const profile = profiles[$('quality').value] || profiles.smooth;
       const hint = profile[4];
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: captureLimits(profile),
@@ -420,7 +492,7 @@ $('start').onclick = async () => {
       const track = stream.getVideoTracks()[0];
       track.contentHint = hint;
       const created = await api('create', { key: desktopKey || '' });
-      session = { ...created, stream, profile, peers: new Map() };
+      session = { ...created, stream, profile, peers: new Map(), rebuilds: new Map() };
       track.addEventListener('ended', () => end(), { once: true });
       if (track.readyState === 'ended') return end('O compartilhamento foi interrompido.');
       refreshInvite();
@@ -494,6 +566,73 @@ async function measureVideo(peer) {
   }
 }
 
+function connectionLabel({ loss, rtt }) {
+  if (loss > 0.05 || rtt > 0.3) return 'Instável';
+  if (loss > 0.02 || rtt > 0.15) return 'Boa';
+  return 'Ótima';
+}
+
+// Mede perda de pacotes e RTT pela direção informada ('inbound-rtp' no espectador,
+// 'remote-inbound-rtp' no anfitrião, que recebe as métricas reportadas pelo outro lado).
+async function sampleStats(pc, direction) {
+  const reports = await pc.getStats();
+  let loss = null;
+  let rtt = null;
+  for (const report of reports.values()) {
+    if (report.type === direction && report.kind === 'video' && Number.isFinite(report.fractionLost)) loss = report.fractionLost;
+    if (report.type === 'candidate-pair' && (report.nominated || report.selected) && report.state === 'succeeded'
+      && Number.isFinite(report.currentRoundTripTime)) rtt = report.currentRoundTripTime;
+  }
+  if (loss == null && rtt == null) return null;
+  return { loss: loss ?? 0, rtt: rtt ?? 0 };
+}
+
+// Decisão pura do modo automático: dois ciclos ruins rebaixam; 30 s estáveis sobem um nível.
+// A histerese evita alternância de qualidade.
+function autoStep(sample, state = {}) {
+  const level = state.level || 0;
+  const bad = (sample.loss ?? 0) > 0.05 || (sample.rtt ?? 0) > 0.3;
+  if (bad) {
+    const strikes = (state.bad || 0) + 1;
+    return { level: strikes >= 2 ? Math.min(autoSteps.length - 1, level + 1) : level, bad: strikes >= 2 ? 0 : strikes, good: 0 };
+  }
+  const good = (state.good || 0) + 1;
+  return { level: good >= 6 ? Math.max(0, level - 1) : level, bad: 0, good: good >= 6 ? 0 : good };
+}
+
+// Sonda cada conexão a cada 5 s: no espectador, envia o relatório pelo canal de controle;
+// no anfitrião, combina o relatório recebido com as próprias estatísticas e, no modo
+// automático, ajusta bitrate/escala/FPS daquela conexão sem renegociar.
+setInterval(async () => {
+  const current = session;
+  if (!current || current.probing) return;
+  const connected = [...current.peers.values()].filter(peer => peer.pc.connectionState === 'connected');
+  if (!connected.length) return;
+  current.probing = true;
+  try {
+    await Promise.allSettled(connected.map(async peer => {
+      const local = await sampleStats(peer.pc, invitation ? 'inbound-rtp' : 'remote-inbound-rtp').catch(() => null);
+      const reported = invitation ? null : (Date.now() - (peer.remote?.at || 0) < 15000 ? peer.remote : null);
+      const sample = invitation ? local : (reported || local);
+      if (!sample) return;
+      peer.quality = connectionLabel(sample);
+      if (invitation) {
+        if (peer.control?.readyState === 'open') peer.control.send(JSON.stringify({ t: 'q', l: sample.loss, r: sample.rtt }));
+        return;
+      }
+      if ($('quality').value !== 'auto') return;
+      const previous = peer.auto?.level || 0;
+      peer.auto = autoStep(sample, peer.auto);
+      if (peer.auto.level === previous && peer.tuned) return;
+      peer.tuned = true;
+      const step = autoSteps[peer.auto.level];
+      await Promise.allSettled(peer.pc.getSenders()
+        .filter(sender => sender.track?.kind === 'video')
+        .map(sender => applyEncoding(sender, current.profile, step)));
+    }));
+  } finally { current.probing = false; }
+}, 5000);
+
 setInterval(async () => {
   const current = session;
   if (!current || video.hidden || current.measuring) return;
@@ -521,6 +660,10 @@ setInterval(async () => {
     const total = samples.reduce((sum, sample) => sum + sample.mbps, 0);
     labels.push((invitation ? '↓ ' : '↑ ') + total.toFixed(1).replace('.', ',') + ' Mbps');
   }
+  const qualities = peers.map(peer => peer.quality).filter(Boolean);
+  if (qualities.length) {
+    labels.push('Conexão ' + (qualities.includes('Instável') ? 'instável' : qualities.includes('Boa') ? 'boa' : 'ótima'));
+  }
   $('metrics').textContent = labels.join(' · ');
 }, 1000);
 
@@ -530,6 +673,8 @@ window.addEventListener('beforeunload', event => {
   event.returnValue = '';
 });
 window.addEventListener('pagehide', () => end());
+// Abas em segundo plano limitam os temporizadores; ao voltar, bombeia a sinalização imediatamente.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 
 if (invitation) {
   $('title').textContent = 'Assista à transmissão';
@@ -754,6 +899,16 @@ $('addFriend').onsubmit = async event => {
   } catch (issue) { $('socialError').textContent = issue.message; }
 };
 
+$('deleteAccount').onclick = async () => {
+  if (!confirm('Apagar seu perfil, suas amizades e seus dados? A identidade atual perde o acesso e esta ação não pode ser desfeita.')) return;
+  try {
+    await cloud.call('delete_account');
+    await cloud.signOut();
+    location.hash = '';
+    location.reload();
+  } catch (issue) { $('socialError').textContent = issue.message; }
+};
+
 function showPeople(current, people) {
   const snapshot = JSON.stringify(people);
   if (lastPeople === snapshot) return;
@@ -796,3 +951,6 @@ if (!hosted && desktopKey && !invitation) {
   });
   network();
 }
+
+// Superfície mínima para os testes de navegador (lógica pura da sinalização e da qualidade).
+window.__telinha = { applySignals, autoStep, autoSteps, connectionLabel };

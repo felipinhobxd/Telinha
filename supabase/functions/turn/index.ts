@@ -2,7 +2,7 @@ const origin = Deno.env.get('SITE_ORIGIN')!;
 const headers = {
   'Access-Control-Allow-Origin': origin,
   'Access-Control-Allow-Headers':'authorization, apikey, x-client-info, content-type',
-  'Access-Control-Allow-Methods':'POST, OPTIONS', 'Cache-Control':'no-store'
+  'Access-Control-Allow-Methods':'POST, OPTIONS', 'Cache-Control':'no-store', 'Vary':'Origin'
 };
 Deno.serve(async req => {
   const reply = (status:number, data:unknown = {}) => Response.json(data,{status,headers});
@@ -32,8 +32,11 @@ Deno.serve(async req => {
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({ttl:600}),signal:AbortSignal.timeout(5000)
     });
+    // 429 do Cloudflare significa limite de credenciais; o cliente trata como indisponibilidade temporária.
+    if (response.status === 429) return reply(429);
     if (!response.ok) return reply(502);
     const {iceServers} = await response.json();
+    if (!Array.isArray(iceServers)) return reply(502);
     return reply(200,{iceServers});
   } catch { return reply(400); }
 });

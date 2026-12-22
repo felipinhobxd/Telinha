@@ -42,6 +42,10 @@ struct Viewer {
     seen: Instant,
     to_host: Vec<Value>,
     to_viewer: Vec<Value>,
+    // Offsets cumulativos já confirmados por cada leitor, usados para remover da fila
+    // os sinais entregues e limitar apenas a fila pendente.
+    host_read: usize,
+    viewer_read: usize,
 }
 
 #[derive(Default, Deserialize)]
@@ -154,6 +158,8 @@ async fn api(
                 seen: now,
                 to_host: vec![],
                 to_viewer: vec![],
+                host_read: 0,
+                viewer_read: 0,
             },
         );
         return Ok(Json(
@@ -183,23 +189,26 @@ async fn api(
             Ok(Json(json!({})))
         }
         "state" => {
+            // Confirmação (ACK): o offset cumulativo informado pelo leitor remove da fila o
+            // prefixo já entregue. Offsets são cumulativos, então a leitura acontece antes
+            // da remoção e um offset antigo nunca reentrega sinais já confirmados.
             let peers: Vec<_> = room
                 .viewers
-                .iter()
+                .iter_mut()
                 .filter(|(generation, _)| host || **generation == body.generation)
                 .map(|(generation, viewer)| {
-                    let queue = if host {
-                        &viewer.to_host
+                    let (queue, read) = if host {
+                        (&mut viewer.to_host, &mut viewer.host_read)
                     } else {
-                        &viewer.to_viewer
+                        (&mut viewer.to_viewer, &mut viewer.viewer_read)
                     };
-                    let offset = body
-                        .offsets
-                        .get(generation)
-                        .copied()
-                        .unwrap_or_default()
-                        .min(queue.len());
-                    json!({ "generation": generation, "signals": &queue[offset..] })
+                    let acked = body.offsets.get(generation).copied().unwrap_or_default();
+                    let start = acked.saturating_sub(*read).min(queue.len());
+                    let signals = queue[start..].to_vec();
+                    let confirmed = acked.max(*read);
+                    queue.drain(..(confirmed - *read).min(queue.len()));
+                    *read = confirmed;
+                    json!({ "generation": generation, "signals": signals })
                 })
                 .collect();
             Ok(Json(
@@ -412,5 +421,87 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(next["peers"], json!([]));
+    }
+
+    async fn send_answer(app: &App, room: &Value, generation: &str, key: &Value) -> ApiResult {
+        call(
+            app,
+            "signal",
+            json!({
+                "id": room["id"],
+                "key": key,
+                "generation": generation,
+                "signal": {"type": "answer", "data": {"type": "answer", "sdp": "v1"}}
+            }),
+        )
+        .await
+    }
+
+    fn offsets(generation: &str, value: usize) -> Value {
+        let mut map = serde_json::Map::new();
+        map.insert(generation.to_string(), json!(value));
+        Value::Object(map)
+    }
+
+    #[tokio::test]
+    async fn acknowledged_signals_are_compacted_without_re_delivery() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        let viewer = call(&app, "join", json!({"id":room["id"]}))
+            .await
+            .unwrap()
+            .0;
+        let generation = viewer["generation"].as_str().unwrap();
+        for _ in 0..2 {
+            send_answer(&app, &room, generation, &viewer["key"])
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let mut query = json!({"id":room["id"], "key":room["key"]});
+        query["offsets"] = offsets(generation, 1);
+        let state = call(&app, "state", query.clone()).await.unwrap().unwrap().0;
+        let signals = state["peers"][0]["signals"].as_array().unwrap();
+        assert_eq!(signals.len(), 1, "entrega apenas o sinal não confirmado");
+        // O prefixo confirmado foi removido: um offset regredido não reentrega o primeiro sinal.
+        query["offsets"] = offsets(generation, 0);
+        let again = call(&app, "state", query).await.unwrap().unwrap().0;
+        let signals = again["peers"][0]["signals"].as_array().unwrap();
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0]["data"]["sdp"], "v1");
+    }
+
+    #[tokio::test]
+    async fn signal_limit_covers_only_the_pending_queue() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        let viewer = call(&app, "join", json!({"id":room["id"]}))
+            .await
+            .unwrap()
+            .0;
+        let generation = viewer["generation"].as_str().unwrap().to_string();
+        for _ in 0..96 {
+            send_answer(&app, &room, &generation, &viewer["key"])
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let full = send_answer(&app, &room, &generation, &viewer["key"])
+            .await
+            .unwrap_err();
+        assert_eq!(full.0, StatusCode::TOO_MANY_REQUESTS);
+        // O anfitrião confirma tudo; a fila pendente esvazia e o envio volta a funcionar.
+        let ack = json!({"id":room["id"], "key":room["key"], "offsets": offsets(&generation, 96)});
+        call(&app, "state", ack).await.unwrap().unwrap();
+        send_answer(&app, &room, &generation, &viewer["key"])
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

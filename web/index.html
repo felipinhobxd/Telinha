@@ -26,6 +26,7 @@
       <button class="subtle" id="code"></button>
       <form id="addFriend" class="row"><input id="friendCode" required placeholder="Código do amigo" aria-label="Código do amigo"><button class="primary">Adicionar</button></form>
       <div id="friends"></div>
+      <button type="button" id="deleteAccount" class="subtle">Apagar meu perfil e dados</button>
     </section>
     <p role="alert" id="socialError"></p>
   </dialog>
@@ -52,6 +53,7 @@
         <div id="hostSettings">
           <label for="quality">Qualidade</label>
           <select id="quality">
+            <option value="auto">Automática · adapta a cada amigo</option>
             <option value="smooth">1080p · 60 FPS</option>
             <option value="light">720p · 60 FPS</option>
             <option value="text">1080p · 30 FPS</option>
