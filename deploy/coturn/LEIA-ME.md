@@ -35,7 +35,8 @@ uma máquina própria). Escolha Ubuntu 22.04/24.04 (aarch64). A imagem oficial
 ```bash
 # no VPS
 sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
-git clone <seu-fork-do-telinha> && cd telinha/deploy/coturn
+git clone https://github.com/felipinhobxd/Telinha.git
+cd Telinha/deploy/coturn
 
 # segredo forte (hex — também é seguro para o entrypoint do contêiner)
 openssl rand -hex 32          # 1) copie para .env (COTURN_SECRET)
@@ -46,6 +47,10 @@ cp .env.example .env && nano .env
 sudo docker compose up -d
 sudo docker logs -f telinha-coturn   # deve logar "Listening" nas portas 3478/5349
 ```
+
+O segredo vem do `.env` pela linha de comando do compose; **não** descomente
+`static-auth-secret` no `turnserver.conf` ao usar o compose (o coturn soma todos os
+segredos informados — dois valores válidos abririam brecha para forjar credenciais).
 
 O IP público é detectado automaticamente via DNS (`detect-external-ip`), o que
 funciona inclusive no Oracle Cloud (NAT 1:1). Para fixar manualmente, use
@@ -74,7 +79,8 @@ sudo iptables -I INPUT -p udp --dport 49160:49300 -j ACCEPT
 sudo netfilter-persistent save     # persiste entre reboots
 ```
 
-Teste rápido (de fora do VPS): `nc -vz <IP_DO_VPS> 3478` deve conectar.
+Se a máquina usa **IPv6**, repita as regras com `ip6tables` (e libere IPv6 no Security
+List/NSG, se houver). Teste rápido (de fora do VPS): `nc -vz <IP_DO_VPS> 3478` deve conectar.
 
 ## 4. (Recomendado) TLS na 5349 — precisa de um domínio grátis
 
@@ -83,8 +89,9 @@ a maioria dos casos; dá para ativar TLS depois).
 
 1. Domínio grátis (ex.: DuckDNS) apontando A/AAAA para o IP do VPS.
 2. `sudo apt install certbot && sudo certbot certonly --standalone -d turn.seudominio.duckdns.org`
-3. Copie `fullchain.pem`/`privkey.pem` para `./certs/`, descomente `cert=`/`pkey=` no
-   `turnserver.conf` e o volume `./certs:/etc/coturn/certs:ro` no `docker-compose.yml`.
+3. Copie `fullchain.pem`/`privkey.pem` para `./certs/` (essa pasta, `*.pem` e `*.key`
+   já estão no `.gitignore` — nunca comite a chave privada), descomente `cert=`/`pkey=`
+   no `turnserver.conf` e o volume `./certs:/etc/coturn/certs:ro` no `docker-compose.yml`.
 4. `sudo docker compose up -d` (renove com o certbot e reinicie o contêiner).
 
 ## 5. Configure os Secrets no Supabase (conta grátis própria)
@@ -95,7 +102,7 @@ No Dashboard do SEU projeto: **Project Settings → Edge Functions → Secrets**
 | Secret | Valor |
 |---|---|
 | `COTURN_SECRET` | o mesmo hex do `.env` do VPS |
-| `COTURN_HOST` | IP público **ou** domínio do VPS (ex.: `203.0.113.10` ou `turn.seudominio.duckdns.org`) — sem `https://`, sem porta |
+| `COTURN_HOST` | IP público (IPv4 ou IPv6) **ou** domínio do VPS (ex.: `203.0.113.10` ou `turn.seudominio.duckdns.org`) — sem `https://`, sem porta |
 
 Pronto: a edge function passa a gerar credenciais **localmente** (username
 `<exp>:<userId>`, password HMAC-SHA1), sem chamar nenhum serviço externo, e o app
@@ -121,9 +128,9 @@ echo "username=$USER"; echo "credential=$PASS"
 
 ## Notas de segurança
 
-- Segredo **forte e único**; nunca comite o `.env` (adicione ao `.gitignore` se ainda não estiver).
+- Segredo **forte e único**; o `.gitignore` já cobre `.env`, `certs/`, `*.pem` e `*.key` — nunca comite segredos.
 - O conf já inclui: credenciais efêmeras (10 min), `denied-peer-ip` para faixas
-  privadas/reservadas, `no-multicast-peers`, TLS ≥1.2, `no-cli`, quotas e faixa de
+  privadas/reservadas (IPv4 e IPv6), `no-multicast-peers`, TLS ≥1.2, `no-cli`, quotas e faixa de
   portas de relay reduzida (em vez do default 49152-65535).
 - Mantenha o relógio do VPS sincronizado (`timedatectl status` / NTP): as credenciais
   expiram em 10 min — um relógio atrasado/adiantado invalida todas as emissões.
@@ -132,5 +139,5 @@ echo "username=$USER"; echo "credential=$PASS"
 
 ## Custo total: R$0
 
-- VPS Oracle Always Free: R$0 · Docker/coturn: software livre · Supabase free tier: R$0
+- Máquina própria ou VPS (Oracle Always Free é só um exemplo): R$0 · Docker/coturn: software livre · Supabase free tier: R$0
 - Único custo potencial: domínio próprio para TLS — **opcional** (DuckDNS é grátis).

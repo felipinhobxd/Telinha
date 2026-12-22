@@ -8,8 +8,14 @@ fn main() {
         );
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_resource::compile("app.rc", embed_resource::NONE)
-            .manifest_required()
-            .expect("Execute 'node icons.mjs' na raiz do projeto antes de compilar o launcher (gera ../dist/telinha.ico)");
+        embed_resource::compile("app.rc", embed_resource::NONE).manifest_required().unwrap_or_else(|erro| {
+            panic!(
+                "Nao foi possivel compilar app.rc (icone do launcher): {erro}.\n\
+                 Rode 'node icons.mjs' na raiz (gera ../dist/telinha.ico) e use o toolchain\n\
+                 msvc (Build Tools com Windows SDK, que fornecem rc.exe) ou instale o\n\
+                 windres do MinGW para o toolchain gnu. No GitHub Actions o ambiente\n\
+                 windows-latest ja inclui tudo isso."
+            )
+        });
     }
 }

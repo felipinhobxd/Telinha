@@ -44,8 +44,9 @@ async function initCloud() {
     });
     cloudFailed = false;
     await contacts(true);
-    if (invitation) $('start').textContent = 'Pedir entrada';
-    else if ($('start').textContent === 'Tentar novamente') $('start').textContent = 'Compartilhar tela';
+    if ($('start').textContent === 'Tentar novamente') {
+      $('start').textContent = invitation ? 'Entrar na transmissão' : 'Compartilhar tela';
+    }
   } catch {
     // Falha de entrada não pode deixar a UI morta: reabilita o botão para tentar de novo.
     cloudFailed = true;
@@ -784,7 +785,8 @@ let networkTimer;
 let networkRevision = 0;
 function refreshInvite() {
   if (!session?.stream) return;
-  const link = new URL('/', publicUrl || location.href);
+  // './' preserva o subcaminho do GitHub Pages (/Telinha/); '/' perderia o diretório.
+  const link = new URL('./', publicUrl || location.href);
   link.hash = new URLSearchParams({ sala: session.id });
   $('link').value = link.href;
   $('invite').hidden = Boolean(desktopKey && !publicUrl);

@@ -103,13 +103,10 @@ Deno.serve(async req => {
 
     // ---------- MODO A: coturn self-hosted (precedência; 100% local) ----------
     const coturnSecret = Deno.env.get('COTURN_SECRET');
-    // COTURN_HOST deve ser host ou IP puro ("turn.exemplo.com" ou "203.0.113.10").
-    // Tolerância a colagem de valor completo: remove scheme, prefixo turn(s):, porta padrão e barra final.
-    const coturnHost = (Deno.env.get('COTURN_HOST') ?? '').trim()
-      .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-      .replace(/^turns?:/i, '')
-      .replace(/:(?:3478|5349)$/, '')
-      .replace(/\/+$/, '');
+    // COTURN_HOST deve ser host ou IP puro ("turn.exemplo.com", "203.0.113.10" ou
+    // "2001:db8::1"). Tolerância a colagem de valor completo: remove scheme, prefixo
+    // turn(s):, porta padrão e barra final; IPv6 literal ganha colchetes no URI.
+    const coturnHost = normalizeCoturnHost(Deno.env.get('COTURN_HOST') ?? '');
     if (coturnSecret && coturnHost) {
       // Credencial efêmera de 10 minutos, igual ao ttl do Modo B.
       const exp = Math.floor(Date.now() / 1000) + 600;
@@ -168,6 +165,21 @@ Deno.serve(async req => {
     return fail(502, 'Falha inesperada ao emitir credenciais. Tente novamente.');
   }
 });
+
+function normalizeCoturnHost(value: string): string {
+  let host = value.trim()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .replace(/^turns?:/i, '')
+    .replace(/\/+$/, '');
+  if (host.startsWith('[')) {
+    // "[v6]" ou "[v6]:porta" → mantém só o literal entre colchetes.
+    const end = host.indexOf(']');
+    return end > 0 ? host.slice(0, end + 1) : host;
+  }
+  // host:porta (IPv4/nome): remove a porta padrão. IPv6 puro tem vários ':'.
+  if (host.split(':').length === 2) host = host.replace(/:(?:3478|5349)$/, '');
+  return host.includes(':') ? `[${host}]` : host;
+}
 
 // Credencial TURN (password) = base64(HMAC-SHA1(secret, username)) — formato exigido
 // pelo mecanismo REST API do coturn (use-auth-secret). O SHA-1 aqui é aceitável:

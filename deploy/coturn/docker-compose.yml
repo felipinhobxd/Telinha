@@ -7,8 +7,10 @@
 # diretamente na rede do VPS (mapear dezenas de portas via Docker é lento/quebradiço).
 # Com host, NÃO use a chave "ports:" — o contêiner já usa as portas do próprio host.
 #
-# Segredo: definido em .env (ao lado deste arquivo; veja .env.example). O argumento
-# de linha de comando abaixo SOBRESCREVE o static-auth-secret do turnserver.conf.
+# Segredo: definido em .env (ao lado deste arquivo; veja .env.example) e passado
+# pela linha de comando abaixo. O turnserver.conf deixa static-auth-secret
+# COMENTADO de propósito: o coturn soma todos os segredos informados, então manter
+# um valor no conf além deste criaria um segundo segredo válido.
 
 services:
   coturn:

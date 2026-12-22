@@ -43,7 +43,17 @@ const { host, protocol, hostname } = new URL(supabaseUrl);
 const devLocal = protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1');
 const connectSrc = ["'self'", supabaseUrl, `wss://${host}`];
 if (devLocal) connectSrc.push('ws://localhost:*', 'ws://127.0.0.1:*', 'http://localhost:*', 'http://127.0.0.1:*');
-const policy = 'connect-src ' + connectSrc.join(' ');
+// A meta CSP vale para o GitHub Pages (que não envia headers HTTP): além do
+// connect-src exato do projeto, fecha objetos, base e formulários externos.
+const policy = [
+  "default-src 'self'",
+  'connect-src ' + connectSrc.join(' '),
+  "img-src 'self' data:",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
 const html = await readFile('web/index.html','utf8');
 await writeFile('dist/index.html',html.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="'+policy+'">')
   .replace('</head>', '<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./telinha.ico"><link rel="apple-touch-icon" href="./icon-192.png"></head>')

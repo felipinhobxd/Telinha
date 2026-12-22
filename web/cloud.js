@@ -5,6 +5,34 @@ const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHAB
   global: { fetch: (input, init) => fetch(input, {...init, signal: AbortSignal.timeout(12000)}) }
 });
 
+// Assinatura Realtime única por identidade: login() pode ser chamado de novo (ex.:
+// "Tentar novamente" depois de uma falha em contacts()), então reaproveita o canal
+// existente em vez de duplicar listeners e loops de reconexão.
+let realtime = null; // { topic, wake, channel, attempt, timer }
+
+function connectChannel(topic) {
+  if (realtime?.topic !== topic) return;
+  const chan = db.channel(topic, {config:{ private:true }});
+  realtime.channel = chan;
+  chan.on('broadcast', {event:'sync'}, event => realtime?.wake?.(event))
+    .subscribe(state => {
+      if (realtime?.channel !== chan) return; // evento tardio de um canal já substituído
+      if (state === 'SUBSCRIBED') {
+        realtime.attempt = 0;
+        realtime.wake?.();
+      } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT' || state === 'CLOSED') {
+        // Backoff exponencial: 1s → 2s → 4s → … com teto de 30s.
+        const delay = Math.min(1000 * 2 ** realtime.attempt++, 30000);
+        realtime.channel = null;
+        // Remove o canal antigo antes de re-assinar para não haver assinatura duplicada.
+        db.removeChannel(chan).catch(() => {}).finally(() => {
+          if (realtime?.topic !== topic) return;
+          realtime.timer = setTimeout(() => connectChannel(topic), delay);
+        });
+      }
+    });
+}
+
 export async function login(wake) {
   const cached = await db.auth.getSession();
   if (cached.error) throw cached.error;
@@ -18,32 +46,19 @@ export async function login(wake) {
   } catch (err) {
     throw Error('Não foi possível autenticar o canal em tempo real: ' + (err?.message || 'erro desconhecido'));
   }
-  // Nota: o supabase-js renova a sessão sozinho, mas o token do Realtime fixado acima
-  // (setAuth) não é reaplicado após a renovação — se o canal cair horas depois, só um
-  // novo login (recarregar a página) restaura o token. Este módulo não tem heartbeat/presence.
+  // O supabase-js renova a sessão sozinho e reaplica o token no Realtime a cada
+  // TOKEN_REFRESHED (auth.onAuthStateChange), então sessões longas mantêm o canal.
   const topic = 'telinha:' + session.user.id;
-  let channel = null; // canal atual (null durante o backoff de re-conexão)
-  let attempt = 0;    // falhas seguidas; zera ao voltar a SUBSCRIBED
-
-  function subscribe() {
-    const chan = db.channel(topic, {config:{ private:true }});
-    channel = chan;
-    chan.on('broadcast', {event:'sync'}, wake)
-      .subscribe(state => {
-        if (channel !== chan) return; // evento tardio de um canal já substituído
-        if (state === 'SUBSCRIBED') {
-          attempt = 0;
-          wake();
-        } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') {
-          // Backoff exponencial: 1s → 2s → 4s → … com teto de 30s.
-          const delay = Math.min(1000 * 2 ** attempt++, 30000);
-          channel = null;
-          // Remove o canal antigo antes de re-assinar para não haver assinatura duplicada.
-          db.removeChannel(chan).catch(() => {}).finally(() => setTimeout(subscribe, delay));
-        }
-      });
+  if (realtime?.topic === topic) {
+    realtime.wake = wake;
+    return session.user.id;
   }
-  subscribe();
+  if (realtime) {
+    clearTimeout(realtime.timer);
+    if (realtime.channel) void db.removeChannel(realtime.channel).catch(() => {});
+  }
+  realtime = { topic, wake, channel: null, attempt: 0, timer: null };
+  connectChannel(topic);
   return session.user.id;
 }
 
@@ -74,6 +89,12 @@ export async function bye(op, args = {}) {
 }
 
 export async function signOut() {
+  if (realtime) {
+    clearTimeout(realtime.timer);
+    const channel = realtime.channel;
+    realtime = null;
+    if (channel) void db.removeChannel(channel).catch(() => {});
+  }
   await db.auth.signOut();
 }
 

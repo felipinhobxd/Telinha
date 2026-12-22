@@ -1,5 +1,26 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 use std::{env, path::PathBuf, process::Command};
+
+/// Valida a URL embutida em `TELINHA_SITE`: HTTPS, host com domínio e caminho
+/// opcional (ex.: `https://felipinhobxd.github.io/Telinha/`). Recusa espaços,
+/// credenciais, query e hash — a URL vai direto para `--app=<url>`.
+fn site_url(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    let host_ok = host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    let path_ok = path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_' | b'~' | b'%'));
+    (host_ok && path_ok).then_some(url)
+}
 
 #[cfg(windows)]
 fn show_error(message: &str) {
@@ -69,15 +90,7 @@ fn main() {
         return;
     }
     let url = option_env!("TELINHA_SITE").unwrap_or("");
-    let domain = url
-        .strip_prefix("https://")
-        .unwrap_or("")
-        .trim_end_matches('/');
-    if !domain.contains('.')
-        || !domain
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-    {
+    if site_url(url).is_none() {
         show_error(
             "O site do Telinha não foi configurado nesta versão do aplicativo. Baixe a versão oficial publicada no GitHub (github.com/felipinhobxd/Telinha).",
         );
@@ -110,4 +123,32 @@ fn main() {
     show_error(&format!(
         "Não consegui abrir Edge ou Chrome. Abra {url} no navegador."
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::site_url;
+
+    #[test]
+    fn aceita_dominio_e_subcaminho_do_pages() {
+        assert_eq!(
+            site_url("https://felipinhobxd.github.io/Telinha/"),
+            Some("https://felipinhobxd.github.io/Telinha/")
+        );
+        assert_eq!(
+            site_url("https://telinha.example.com"),
+            Some("https://telinha.example.com")
+        );
+    }
+
+    #[test]
+    fn recusa_url_invalida() {
+        assert_eq!(site_url(""), None);
+        assert_eq!(site_url("http://telinha.example.com"), None);
+        assert_eq!(site_url("https://localhost:8787/"), None);
+        assert_eq!(site_url("https://site.example/a b"), None);
+        assert_eq!(site_url("https://site.example/?x=1"), None);
+        assert_eq!(site_url("https://user@site.example/"), None);
+        assert_eq!(site_url("https://.example.com/"), None);
+    }
 }

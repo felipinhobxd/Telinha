@@ -5,6 +5,8 @@ import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 
 const origin = 'https://room.test';
+// O site é servido no subcaminho /Telinha/ para reproduzir o GitHub Pages de projeto.
+const base = origin + '/Telinha/';
 const api = 'https://localtest.supabase.co';
 execFileSync(process.execPath,['build.mjs'],{env:{...process.env,SUPABASE_URL:api,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test'}});
 const {db,call}=await database();
@@ -39,13 +41,15 @@ let outage=false;
 const failures=[];
 const turns=[];
 const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'};
-async function open(index,link=origin) {
+async function open(index,link=base) {
   const uid=crypto.randomUUID();
   const context=await browser.newContext({serviceWorkers:'block'});
   await context.routeWebSocket('wss://localtest.supabase.co/**',ws=>ws.onMessage(()=>{}));
   await context.route(origin+'/**',async route=>{
     const path = new URL(route.request().url()).pathname;
-    const file = path==='/' ? '/index.html' : path;
+    if (!path.startsWith('/Telinha/')) return route.fulfill({status:404});
+    const relative = path.slice('/Telinha'.length);
+    const file = relative==='/' ? '/index.html' : relative;
     try {
       await route.fulfill({body:await readFile('dist'+file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html'});
     } catch {await route.fulfill({status:404});}
@@ -89,6 +93,8 @@ async function open(index,link=origin) {
   await page.fill('#nickname','Pessoa '+index);
   await page.click('#profile button');
   await page.locator('#social').waitFor({state:'hidden'});
+  await page.locator('#start:enabled').waitFor();
+  if (link !== base) assert.equal(await page.textContent('#start'), 'Entrar na transmissão');
   await page.click('#start');
   return page;
 }
@@ -96,6 +102,7 @@ try {
   const host=await open(0);
   await host.locator('#invite').waitFor();
   const link=await host.inputValue('#link');
+  assert(link.startsWith(base+'#sala='), 'convite deve preservar o subcaminho do Pages: '+link);
   const viewers=[];
   for(let i=1;i<=5;i++){
     const p=await open(i,link);

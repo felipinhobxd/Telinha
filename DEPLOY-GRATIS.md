@@ -51,18 +51,19 @@ Contas necessárias: **Supabase** (grátis) e **GitHub** (já tem). Opcional: **
 
 ### Alternativas (também grátis)
 
-- **Netlify**: crie o site a partir do repo; `netlify.toml` define build `npm run build` e publish `dist`. Copie os cabeçalhos de `vercel.json` para `public/_headers` (CSP do documento é injetada no build; os demais cabeçalhos do vercel.json são opcionais mas recomendados). Variáveis de ambiente iguais às do passo 2.
+- **Netlify**: crie o site a partir do repo; `netlify.toml` já define build `npm run build`, publish `dist` e os cabeçalhos de segurança (a CSP do documento é injetada no build). Variáveis de ambiente iguais às do passo 2.
 - **Cloudflare Pages**: mesmo fluxo — build `npm run build`, output `dist`, variáveis `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY`.
 - Qualquer opção exige que `SITE_ORIGIN` na edge function seja a URL final escolhida, sem barra final.
 
 ## 3. Launcher Windows (Telinha.exe)
 
 1. Em **Settings → Secrets and variables → Actions → Variables**, crie `TELINHA_SITE` com a URL do seu site (a mesma do passo 2.4).
-2. Para publicar: crie e envie uma tag `v*` (ex.: `git tag v1.2.0` + `git push origin v1.2.0`). O `build.yml` roda fmt/testes, compila o lançador e publica **`Telinha.exe`** na release da tag. A tag só é aceita com `TELINHA_SITE` válido (`https://...`).
+2. Para publicar: crie e envie uma tag `v*` (ex.: `git tag v2.0.0` + `git push origin v2.0.0`). O `build.yml` roda fmt/testes, compila o lançador e publica **`Telinha.exe`** na release da tag. A tag só é aceita com `TELINHA_SITE` válido (`https://...`, com ou sem subcaminho, ex.: `https://felipinhobxd.github.io/Telinha/`).
 3. Build local (opcional):
    ```powershell
    npm ci
-   $env:TELINHA_SITE = 'https://felipinhobxd.github.io/Telinha'
+   node icons.mjs   # gera dist/telinha.ico (ícone embutido no exe)
+   $env:TELINHA_SITE = 'https://felipinhobxd.github.io/Telinha/'
    cargo build --release --locked --manifest-path launcher/Cargo.toml
    # executável em launcher\target\release\telinha.exe
    ```
@@ -139,4 +140,4 @@ cargo test --locked   # servidor legado (Rust)
 - Nada depende do dono oficial (nathanlr1212) nem das contas Vercel/Supabase/Cloudflare dele: **o fork é autocontido** — você cria seu próprio projeto Supabase grátis e publica no seu GitHub.
 - O código, as migrações e a edge function do repo são os mesmos; só os destinos (URL do Supabase, URL do site, secrets) são seus.
 - Testes locais continuam sem conta externa (`npm test` + `cargo test --locked`).
-- Custos: R$0 enquanto você usar os planos Free (Supabase Free, GitHub Pages/Actions em repo público, Oracle Always Free). Os únicos pontos de atenção são a pausa do Supabase Free por inatividade e, se escolher 4B, a cota de 1.000 GB/mês do Cloudflare.
+- Custos: R$0 enquanto você usar os planos Free (Supabase Free, GitHub Pages/Actions em repo público, Metered Open Relay na cota gratuita de 20 GB/mês, ou coturn na sua máquina). Pontos de atenção: a pausa do Supabase Free por inatividade; a cota mensal do TURN escolhido (20 GB no Metered 4A; Cloudflare 4C tem 1.000 GB/mês, mas exige cartão); e o coturn 4B precisa de máquina com IP público/IPv6 e portas liberadas.

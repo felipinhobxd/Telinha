@@ -1,45 +1,93 @@
 # Telinha
 
-Compartilhamento de tela para até quatro amigos, com WebRTC e áudio opcional. A edição hospedada está em validação. A versão portátil para Windows (Telinha.exe) é publicada nas releases.
+Compartilhamento de tela para até quatro amigos, com WebRTC, áudio opcional e identidade visual escura com detalhes roxos e pixel art.
 
-[Repositório](https://github.com/felipinhobxd/Telinha) · [Versões publicadas](https://github.com/felipinhobxd/Telinha/releases) · [Binário Telinha.exe para Windows](https://github.com/felipinhobxd/Telinha/releases/latest)
+**Este repositório é o fork `felipinhobxd/Telinha`, em desenvolvimento ativo.**
+O projeto original é [`nathanlr1212/Telinha`](https://github.com/nathanlr1212/Telinha) — não confunda os dois: issues, releases e hospedagem deste fork são independentes.
 
-## Usar a edição hospedada
+| Versão | Estado | Onde roda |
+|---|---|---|
+| **Hospedada (principal)** | Em validação com o dono da infraestrutura | Site estático (Vercel, Netlify ou GitHub Pages) + Supabase + Cloudflare TURN |
+| **Portátil Windows (launcher)** | 2.0 — abre o site hospedado em janela própria | Executável `Telinha.exe` |
+| **Servidor local (legado)** | Mantido durante a transição; salas em memória | `cargo run -- --server` (Axum + Cloudflare Quick Tunnel) |
 
-1. Escolha um nome e, se quiser, uma foto. A sessão anônima fica vinculada ao navegador e ao domínio. Limpar os dados do site ou trocar de aparelho cria outra identidade. Nomes podem se repetir. Confira o código antes de aceitar um pedido.
-2. Em **Amigos**, copie seu código e passe a alguém de confiança. O pedido aparece na lista da outra pessoa. Amigos aceitos conseguem ver a sala ativa e pedir entrada.
-3. Clique em **Compartilhar tela**, selecione a fonte e habilite o áudio quando disponível. Envie o convite ou peça ao amigo para abrir a sala pela lista. Aprove ou recuse cada pedido. **Expulsar** corta a conexão e bloqueia a mesma identidade nessa sala.
-4. Ajuste a qualidade durante a transmissão. O upload estimado considera um fluxo por pessoa e 15% de margem. O navegador ajusta resolução e FPS à capacidade disponível. Com a tela parada, os FPS podem cair.
-5. Para instalar a PWA, use a opção de instalação no Edge ou Chrome. No iPhone, abra no Safari e use Compartilhar → Adicionar à Tela de Início. O cache mantém a interface disponível offline. Login, convites e novas conexões exigem internet.
+A versão legada continua funcionando e é útil para testes sem Supabase, mas **perfis, amizades e moderação só existem na edição hospedada**.
 
-## Preparar um ambiente de teste
+## Como funciona a edição hospedada
 
-Requisitos: Node.js 22+, Rust 1.88+ e Edge para os testes de navegador. O `npm test` roda com PostgreSQL local via PGlite e não exige conta externa nem Supabase CLI — a CLI só é necessária no deploy real, coberto em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md) com todo o stack 100% grátis (R$0). Confirme custos e autorizações antes de ativar serviços pagos ou publicar uma versão.
+1. Perfil sem senha: nome, foto opcional e um código pessoal. A sessão anônima fica vinculada ao navegador e ao domínio.
+2. Amizades por código: quem tem sua sala ativa aparece na lista dos amigos, que podem pedir entrada.
+3. O anfitrião aprova ou recusa cada espectador, e pode expulsar. **Recusar** permite nova tentativa; **expulsar** bloqueia aquela identidade na sala enquanto ela existir.
+4. Até quatro espectadores simultâneos, com estatísticas de resolução, FPS, Mbps e qualidade de conexão.
+5. Qualidade **automática** (padrão): o anfitrião monitora perda de pacotes, RTT e relatórios de cada espectador pelo canal de controle, e ajusta bitrate/escala/FPS **por conexão**, sem renegociar nem afetar os outros. Ou escolha um perfil fixo (1080p/720p, 60/30 FPS).
+6. Recuperação: ICE restart, reconstrução da conexão pelo anfitrião, re-tentativa de sinais com deduplicação e ACK — quedas curtas de rede ou da API não encerram a transmissão.
+7. Exclusão de conta: **Perfil e amigos → Apagar meu perfil e dados** remove perfil, amizades, salas e assentos no ato. A identidade anônima em `auth.users` só é apagada por purge administrativo (sem nenhum dado pessoal restante).
 
-### Supabase
+## Rodar localmente
 
-- Em um projeto dedicado, habilite login anônimo em Authentication, configure limites de cadastro e desative o acesso público aos canais do Realtime. Ative o Cron. Mantenha o esquema telinha fora da lista de esquemas expostos. A API usa a função public.telinha_room com RLS nas tabelas e acesso por identidade.
-- No deploy real, use um projeto próprio (o plano gratuito basta). Execute `supabase login`, `supabase link --project-ref <ref-do-seu-projeto>` e confira `supabase migration list`. Revise `supabase db push --dry-run` e aplique as migrações de `supabase/migrations/` em ordem de nome com `supabase db push` — ou cole cada arquivo no SQL Editor do painel. Confira no painel as políticas de realtime.messages e o job telinha-expire. O passo a passo completo está em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md).
-- Cada sessão escuta uma caixa privada. A transação grava a sinalização e envia um aviso Realtime. O cliente busca apenas sinais autorizados, inclusive após perder um aviso. Após três minutos sem atualizações a sala expira. Uma conexão direta ativa pode continuar até os participantes encerrarem.
-- [Autenticação anônima](https://supabase.com/docs/guides/auth/auth-anonymous) · [Autorização Realtime](https://supabase.com/docs/guides/realtime/authorization)
+Requisitos: Node.js 22+, Rust 1.88+ (só para legado/launcher) e Edge ou Chrome (testes de navegador).
 
-### Hospedagem do site
+```powershell
+npm ci
+# Build hospedado exige as variáveis públicas do Supabase:
+$env:SUPABASE_URL = 'https://SEU-PROJETO.supabase.co'
+$env:SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_...'
+npm run build   # gera dist/
+```
 
-O site é estático e não precisa de Vercel nem da conta de ninguém: ele é publicado no seu próprio GitHub Pages (grátis em repositório público), com alternativas em Netlify ou Cloudflare Pages. O `npm run build` empacota web/ em dist/ usando SUPABASE_URL (https://REF.supabase.co, sem barra final) e SUPABASE_PUBLISHABLE_KEY (sb_publishable_...) do SEU projeto Supabase — ambos públicos. O build restringe as conexões do documento ao seu domínio e ao respectivo WebSocket. Não configure segredos do TURN nem chaves de serviço no frontend. O passo a passo está em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md).
+`dist/` é estático: sirva com qualquer servidor de arquivos. Para o **legado**, `cargo run --locked -- --server` abre http://localhost:8787 (a URL `/` serve a interface; salas ficam em memória e expiram em 45 s sem atividade).
 
-### TURN
+## Testes
 
-Para atravessar CGNAT (comum em 4G e operadora) e NAT restrito é preciso um servidor TURN; só STUN é limitado. Opções 100% grátis: Metered Open Relay (TURN público, 20 GB/mês, sem VPS nem cartão), coturn em máquina própria, Cloudflare Realtime TURN dentro da cota gratuita mensal (requer cartão), ou apenas STUN. A edge function `turn` do seu projeto Supabase emite as credenciais e valida sala e quota no banco. Credenciais temporárias duram dez minutos, com limite de seis emissões por identidade por minuto. Detalhes, preços reais e segredos em [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md).
+```powershell
+npm run test:db        # autorização, ACK de sinalização, moderação, quotas (PGlite)
+npm run test:browser   # E2E real: 4 vídeos, quedas, ICE, recarga, expulsão (Playwright/Edge)
+npm test               # ambos
+cargo test --locked    # servidor legado (compactação por ACK, limites, túnel)
+cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --check
+```
 
-### Windows e releases
+O que cada camada cobre de verdade:
 
-Na raiz, rode `npm ci` e `node icons.mjs`. No PowerShell, defina `$env:TELINHA_SITE = 'https://dominio-de-teste.example'` com o domínio real e execute `cargo build --release --locked --manifest-path launcher/Cargo.toml`. O lançador usa Edge ou Chrome em janela própria e inclui o ícone e a URL pública. Em caso de configuração ausente, mostra uma mensagem.
+- **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/ RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta.
+- **`test:browser`**: navegadores reais conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
+- **`cargo test`**: compactação por ACK do servidor legado, limites por IP, ciclo completo sala → entrada → saída.
 
-Configure a variável de repositório TELINHA_SITE no GitHub com a URL do seu próprio site após validar a hospedagem (veja [DEPLOY-GRATIS.md](DEPLOY-GRATIS.md)). O fluxo em .github/workflows/build.yml publica Telinha.exe em Releases apenas ao enviar uma tag v*. Crie a tag apenas após aprovação de produção. O servidor Rust na raiz e o conector legado permanecem durante a transição. Para testar o legado, use `cargo run --locked -- --server` e abra http://localhost:8787. Os perfis e a moderação pertencem à edição hospedada.
+## Configuração externa (exige o dono da infraestrutura)
 
-## Verificação
+Nada disto pode ser validado só com os testes locais — o passo a passo completo está em [`docs/OPERACOES.md`](docs/OPERACOES.md):
 
-- `cargo test --locked` cobre o servidor legado.
-- `npm test` compila uma edição de teste com dados fictícios em dist/. O teste roda PostgreSQL local via PGlite, simula Auth, Realtime e TURN e verifica conexões WebRTC no Edge. Antes de hospedar, reconstrua com as variáveis reais do seu projeto.
-- No ambiente de teste, confira em dois PCs de redes diferentes a recuperação ICE, o envio de áudio estéreo, o corte após expulsão, a recusa de acesso antes da aprovação, o limite de quatro, a expiração das salas e uma conexão usando relay. Verifique o codec e o tráfego em edge://webrtc-internals.
-- Confira o aviso ao recarregar, a instalação e a tela cheia no iPhone. O navegador controla a exibição da confirmação, especialmente em dispositivos móveis.
+1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das três migrations, Realtime privado, cron ativo.
+2. **Hospedagem**: Vercel (ou Netlify/Pages) com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` — valores públicos, somente isso no frontend.
+3. **Cloudflare TURN**: secrets `TURN_KEY_ID`, `TURN_API_TOKEN` e `SITE_ORIGIN` na Edge Function `turn`.
+
+**Validação que exige infraestrutura real** (não coberta por mocks): conexão via relay TURN de verdade, ICE restart trocando de rede (Wi‑Fi ↔ cabo), áudio estéreo em duas redes diferentes e iOS Safari (tela cheia, instalação PWA). Registre os resultados em `edge://webrtc-internals`.
+
+## Compilar o launcher Windows
+
+```powershell
+node icons.mjs                     # gera dist/telinha.ico
+$env:TELINHA_SITE = 'https://seu-dominio'   # HTTPS exato, sem barra final
+cargo build --release --locked --manifest-path launcher/Cargo.toml
+# launcher/target/release/telinha.exe
+```
+
+Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHub Actions (`windows-latest`) já inclui tudo; sem `TELINHA_SITE` o launcher compila e avisa que o site não foi configurado.
+
+## CI
+
+`.github/workflows/build.yml` roda em PRs e pushes: `rust` (fmt, clippy, testes), `web` (testes SQL + E2E + build), `windows` (launcher) e `release` (só em tags `v*`). `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Releases são criados apenas por tag — nunca automaticamente em push comum.
+
+## Mapa do repositório
+
+```
+web/            # interface (app.js, cloud.js, style.css, sw.js, manifest)
+supabase/
+  migrations/   # 3 migrations: núcleo, amizades, ACK de sinalização + hardening
+  functions/turn/  # Edge Function: credenciais TURN temporárias
+tests/          # db.mjs (harness PGlite), access.mjs, browser.mjs
+src/            # servidor legado Rust (main.rs, desktop.rs)
+launcher/       # launcher Windows (Rust, ícone embutido)
+docs/           # runbook do dono da infraestrutura
+```

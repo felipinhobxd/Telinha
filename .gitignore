@@ -8,6 +8,11 @@ supabase/.temp/
 dist/
 launcher/target/
 
+# Certificados TLS locais do coturn (nunca comitar chaves privadas)
+deploy/coturn/certs/
+*.pem
+*.key
+
 # Sistema operacional
 .DS_Store
 Thumbs.db

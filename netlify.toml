@@ -10,8 +10,8 @@
 #      O build (build.mjs) exige as duas em BUILD-TIME; sem elas falha claro.
 #
 # O site é estático (dist/ gerado por esbuild) com paths relativos, funcionando
-# em domínio próprio ou em subcaminho. Cache-Control foi omitido de propósito:
-# o Netlify já serve assets com hash como imutáveis por padrão.
+# em domínio próprio ou em subcaminho. Os arquivos têm nomes fixos (sem hash),
+# então o Cache-Control abaixo usa no-cache (revalidação), como no vercel.json.
 # =============================================================================
 
 [build]
@@ -29,6 +29,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
+    Cache-Control = "no-cache"
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
