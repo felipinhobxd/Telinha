@@ -1,22 +1,46 @@
 name: Telinha
 on:
   push:
+    branches: [main]
     tags: ['v*']
   pull_request:
 permissions:
   contents: read
 jobs:
-  windows:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+  web:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - run: npm ci
-      - run: cargo fmt --check
-      - run: cargo test --locked
+      - run: node tests/access.mjs
       - run: npm test
+      - name: Conferir build hospedado com dados fictícios
+        env:
+          SUPABASE_URL: https://projeto-teste.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_verificacao
+        run: node build.mjs
+  windows:
+    if: github.event_name == 'push'
+    needs: [rust, web]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Compilar lançador
         shell: pwsh
         env:
@@ -36,8 +60,8 @@ jobs:
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-latest
     needs: windows
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:

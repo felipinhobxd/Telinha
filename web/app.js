@@ -20,6 +20,11 @@ let busy = false;
 let cloud;
 
 const hosted = document.body.hasAttribute('data-hosted');
+// systemAudio ('include') só é respeitado no Chrome/Edge de desktop; em outros navegadores
+// (Firefox, Safari, iOS e Android) a opção seria ignorada em silêncio pelo navegador.
+const supportsSystemAudio = Boolean(window.chrome)
+  && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function wake() {
   const current = session;
@@ -28,6 +33,7 @@ function wake() {
   clearTimeout(current.timer);
   current.timer = setTimeout(() => poll(current), 15);
 }
+let cloudFailed = false;
 async function initCloud() {
   $('start').disabled = true;
   try {
@@ -36,10 +42,16 @@ async function initCloud() {
       wake();
       if (!event?.payload?.room) contacts().catch(()=>{});
     });
+    cloudFailed = false;
     await contacts(true);
     if (invitation) $('start').textContent = 'Pedir entrada';
+    else if ($('start').textContent === 'Tentar novamente') $('start').textContent = 'Compartilhar tela';
   } catch {
-    error('Falha ao entrar. Verifique a conexão e recarregue a página.');
+    // Falha de entrada não pode deixar a UI morta: reabilita o botão para tentar de novo.
+    cloudFailed = true;
+    $('start').disabled = false;
+    $('start').textContent = 'Tentar novamente';
+    error('Falha ao entrar. Verifique a conexão e tente novamente.');
   }
 }
 
@@ -72,6 +84,8 @@ function request(current, path, data, keepalive) {
 }
 
 function showVideo(stream) {
+  // Toda exibição parte dos controles desligados: o fallback ativado por uma falha de play não persiste.
+  video.controls = false;
   video.srcObject = stream;
   video.muted = true;
   video.hidden = !stream;
@@ -83,7 +97,6 @@ function showVideo(stream) {
   if (stream) video.play().catch(() => {
     if (video.srcObject === stream) video.controls = true;
   });
-  else video.controls = false;
 }
 
 function closePeer(current, generation, silent = false) {
@@ -91,6 +104,13 @@ function closePeer(current, generation, silent = false) {
   current.peers.delete(generation);
   if (!silent && connection?.control?.readyState === 'open') connection.control.send('bye');
   clearTimeout(connection?.retry);
+  // Desliga os eventos antes de fechar: nenhum callback disparado depois da morte do pc.
+  if (connection) {
+    connection.pc.onicecandidate = null;
+    connection.pc.onconnectionstatechange = null;
+    connection.pc.ontrack = null;
+    connection.pc.ondatachannel = null;
+  }
   connection?.pc.close();
   if (!current.stream) showVideo(null);
   clearTimeout(connection?.timeout);
@@ -103,6 +123,13 @@ function estimate() {
     ' • ' + Math.ceil(rate * n * 1.15) + ' Mbps';
 }
 $('audio').onchange = estimate;
+// Sem suporte a áudio da tela, desabilita a opção com uma explicação em vez de ignorá-la.
+if (!supportsSystemAudio) {
+  const reason = 'Áudio da tela só funciona no Chrome ou Edge no desktop.';
+  $('audio').disabled = true;
+  $('audio').title = reason;
+  $('audio').parentElement.title = reason;
+}
 estimate();
 
 function updateHostStatus(current) {
@@ -137,7 +164,7 @@ function end(message = '') {
   $('stop').hidden = true;
   $('start').hidden = false;
   $('quality').disabled = false;
-  $('audio').disabled = false;
+  $('audio').disabled = !supportsSystemAudio;
   status(invitation ? 'Fora da transmissão' : 'Pronto para transmitir');
   error(message);
 }
@@ -266,7 +293,7 @@ async function connect(current, generation) {
   const pc = new RTCPeerConnection({ iceServers: current.iceServers });
   const connection = {
     pc, generation, offset: 0, queuedIce: [], sending: Promise.resolve(),
-    seen: new Set(), failures: 0, auto: { level: 0, bad: 0, good: 0 },
+    seen: new Map(), failures: 0, auto: { level: 0, bad: 0, good: 0 },
   };
   current.peers.set(generation, connection);
   connection.attempts = 0;
@@ -323,6 +350,8 @@ async function connect(current, generation) {
   const remote = new MediaStream();
   pc.ontrack = ({ track }) => {
     remote.addTrack(track);
+    // O anfitrião mantém a prévia local: o stream remoto nunca substitui a própria tela em transmissão.
+    if (current.stream) return;
     if (remote.getVideoTracks().length) {
       if (video.srcObject !== remote) showVideo(remote);
       else $('sound').hidden = !remote.getAudioTracks().length;
@@ -359,7 +388,10 @@ async function acceptSignal(connection, { type, data }) {
   }
   if (type === 'ice') {
     if (!pc.remoteDescription) {
-      if (queuedIce.length < 128) queuedIce.push(data);
+      // Candidatos que chegam antes da descrição remota esperam em fila; acima do limite,
+      // descarta com aviso no console para não perder o rastro do diagnóstico.
+      if (queuedIce.length < 512) queuedIce.push(data);
+      else console.warn('Telinha: fila de candidatos ICE cheia (512); candidato descartado.', data);
     } else await pc.addIceCandidate(data);
   } else {
     await pc.setRemoteDescription(data);
@@ -394,8 +426,11 @@ async function applySignals(connection, signals, accept = acceptSignal) {
       poison = true;
       break;
     }
-    connection.seen.add(key);
-    if (connection.seen.size > 400) connection.seen.clear();
+    // Deduplicação como LRU: reinsert renova a posição e o mais antigo sai ao estourar o cap,
+    // sem jamais limpar o conjunto inteiro (o que reabriria sinais já aplicados).
+    connection.seen.delete(key);
+    connection.seen.set(key, true);
+    if (connection.seen.size > 2000) connection.seen.delete(connection.seen.keys().next().value);
     connection.failures = 0;
     connection.offset++;
   }
@@ -471,6 +506,8 @@ async function poll(current) {
 
 $('start').onclick = async () => {
   if (busy || session) return;
+  // Após uma falha de entrada, o botão primeiro refaz o login antes de abrir a sala.
+  if (cloudFailed) { initCloud(); return; }
   busy = $('start').disabled = true;
   error();
   let stream;
@@ -931,7 +968,8 @@ function showPeople(current, people) {
 }
 
 if (hosted) {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {
+  // Caminho relativo para o registro funcionar sob subcaminho (GitHub Pages).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {
     error('Instalação indisponível. Você ainda pode usar o navegador.');
   });
   initCloud();

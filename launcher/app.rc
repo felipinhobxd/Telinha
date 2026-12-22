@@ -1,1 +1,27 @@
 1 ICON "../dist/telinha.ico"
+
+1 VERSIONINFO
+FILEVERSION 2,0,0,0
+PRODUCTVERSION 2,0,0,0
+FILEOS 0x40004L /* VOS_NT_WINDOWS32 */
+FILETYPE 0x1L /* VFT_APP */
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0" /* pt-BR, Unicode */
+    BEGIN
+      VALUE "CompanyName", "felipinhobxd"
+      VALUE "FileDescription", "Telinha - compartilhamento de tela"
+      VALUE "FileVersion", "2.0.0"
+      VALUE "InternalName", "telinha"
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "OriginalFilename", "telinha.exe"
+      VALUE "ProductName", "Telinha"
+      VALUE "ProductVersion", "2.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END

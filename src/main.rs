@@ -1,8 +1,15 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// O subsystem "windows" não abre console; no modo --server alocamos um para que
+// a URL e os avisos apareçam ao rodar `cargo run -- --server`.
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn AllocConsole() -> i32;
+}
 mod desktop;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
     http::{HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, Response},
@@ -14,6 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env,
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -22,12 +30,62 @@ const LEASE: Duration = Duration::from_secs(45);
 const MAX_VIEWERS: usize = 4;
 const MAX_ROOMS: usize = 64;
 const MAX_SIGNALS: usize = 96;
+// Limites por IP (janela móvel) para que um único cliente não encha o servidor.
+const CREATE_LIMIT: usize = 10;
+const JOIN_LIMIT: usize = 30;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+const MAX_TRACKED_IPS: usize = 4096;
 
 #[derive(Clone)]
 struct App {
     rooms: Arc<Mutex<HashMap<String, Room>>>,
     ice_servers: Value,
     desktop_key: Option<String>,
+    limits: Arc<Limiter>,
+}
+
+/// Janela móvel por ação: instantes dos pedidos recentes de um mesmo IP.
+type Window = (Vec<Instant>, Vec<Instant>);
+
+/// Limita pedidos por IP com uma janela móvel, sem dependências externas.
+#[derive(Default)]
+struct Limiter {
+    // Por IP: (criações, entradas) feitas dentro da janela atual.
+    hits: Mutex<HashMap<SocketAddr, Window>>,
+}
+
+impl Limiter {
+    /// Registra o pedido e informa se o IP ainda tem cota no minuto corrente.
+    fn allow(&self, ip: SocketAddr, create: bool) -> bool {
+        let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        // Poda preguiçosa: com o mapa grande, descarta IPs sem pedidos recentes.
+        if hits.len() >= MAX_TRACKED_IPS {
+            hits.retain(|_, (creates, joins)| {
+                creates
+                    .iter()
+                    .chain(joins.iter())
+                    .any(|seen| now.duration_since(*seen) < RATE_WINDOW)
+            });
+        }
+        let entry = hits.entry(ip).or_default();
+        let (bucket, limit) = if create {
+            entry
+                .0
+                .retain(|seen| now.duration_since(*seen) < RATE_WINDOW);
+            (&mut entry.0, CREATE_LIMIT)
+        } else {
+            entry
+                .1
+                .retain(|seen| now.duration_since(*seen) < RATE_WINDOW);
+            (&mut entry.1, JOIN_LIMIT)
+        };
+        if bucket.len() >= limit {
+            return false;
+        }
+        bucket.push(now);
+        true
+    }
 }
 
 struct Room {
@@ -74,17 +132,28 @@ fn token() -> Result<String, (StatusCode, Json<Value>)> {
 
 async fn api(
     State(app): State<App>,
+    ConnectInfo(ip): ConnectInfo<SocketAddr>,
     Path(action): Path<String>,
     body: Result<Json<Message>, axum::extract::rejection::JsonRejection>,
 ) -> ApiResult {
     let Json(body) =
         body.map_err(|e| failure(e.status(), "Mensagem inválida ou grande demais."))?;
+    if (action == "create" || action == "join") && !app.limits.allow(ip, action == "create") {
+        return Err(failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            if action == "create" {
+                "Muitas salas criadas deste endereço. Aguarde um minuto."
+            } else {
+                "Muitas entradas deste endereço. Aguarde um minuto."
+            },
+        ));
+    }
     if action == "state"
         && let Some(revision) = body.revision
     {
         // Subscribe under the same lock as mutations to avoid missing a join or an answer.
         let receiver = {
-            let rooms = app.rooms.lock().expect("lock das salas");
+            let rooms = app.rooms.lock().unwrap_or_else(|e| e.into_inner());
             rooms.get(&body.id).and_then(|room| {
                 let authorized = room.host == body.key
                     || room
@@ -94,21 +163,23 @@ async fn api(
                 authorized.then(|| room.changes.subscribe())
             })
         };
-        if let Some(mut receiver) = receiver {
-            if *receiver.borrow_and_update() == revision {
-                let _ = tokio::time::timeout(Duration::from_secs(5), receiver.changed()).await;
-            }
+        if let Some(mut receiver) = receiver
+            && *receiver.borrow_and_update() == revision
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(5), receiver.changed()).await;
         }
     }
-    let mut rooms = app.rooms.lock().expect("lock das salas");
+    let mut rooms = app.rooms.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
+    if action == "create"
+        && app.desktop_key.as_ref().is_some_and(|key| *key != body.key)
+    {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "Crie a sala no aplicativo Telinha.",
+        ));
+    }
     if action == "create" {
-        if app.desktop_key.as_ref().is_some_and(|key| *key != body.key) {
-            return Err(failure(
-                StatusCode::FORBIDDEN,
-                "Crie a sala no aplicativo Telinha.",
-            ));
-        }
         if rooms.len() >= MAX_ROOMS {
             return Err(failure(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -141,13 +212,13 @@ async fn api(
         })?;
     room.viewers
         .retain(|_, viewer| now.duration_since(viewer.seen) < LEASE);
+    if action == "join" && room.viewers.len() >= MAX_VIEWERS {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "A sala já tem quatro espectadores.",
+        ));
+    }
     if action == "join" {
-        if room.viewers.len() >= MAX_VIEWERS {
-            return Err(failure(
-                StatusCode::CONFLICT,
-                "A sala já tem quatro espectadores.",
-            ));
-        }
         let generation = token()?;
         room.changes.send_modify(|revision| *revision += 1);
         let key = token()?;
@@ -275,6 +346,14 @@ async fn headers(req: axum::extract::Request, next: Next) -> Response {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let desktop = cfg!(windows) && !env::args().any(|arg| arg == "--server");
+    #[cfg(windows)]
+    if !desktop {
+        // windows_subsystem = "windows" não traz console: aloque um para que
+        // a URL do servidor apareça ao rodar `cargo run -- --server`.
+        unsafe {
+            AllocConsole();
+        }
+    }
     let bind = env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
     let port = if desktop {
         0
@@ -299,13 +378,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         desktop_key: desktop_key.clone(),
         rooms: Arc::new(Mutex::new(HashMap::new())),
         ice_servers,
+        limits: Arc::new(Limiter::default()),
     };
     let rooms = app.rooms.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;
-            let mut rooms = rooms.lock().expect("lock das salas");
+            let mut rooms = rooms.lock().unwrap_or_else(|e| e.into_inner());
             rooms.retain(|_, room| room.seen.elapsed() < LEASE);
             for room in rooms.values_mut() {
                 room.viewers
@@ -355,7 +435,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         router
     };
-    axum::serve(listener, router).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -368,16 +452,22 @@ mod tests {
             rooms: Arc::new(Mutex::new(HashMap::new())),
             ice_servers: json!([]),
             desktop_key: Some("local".into()),
+            limits: Arc::default(),
         }
     }
 
-    async fn call(app: &App, action: &str, data: Value) -> ApiResult {
+    async fn call_from(ip: SocketAddr, app: &App, action: &str, data: Value) -> ApiResult {
         api(
             State(app.clone()),
+            ConnectInfo(ip),
             Path(action.to_string()),
             Ok(Json(serde_json::from_value(data).unwrap())),
         )
         .await
+    }
+
+    async fn call(app: &App, action: &str, data: Value) -> ApiResult {
+        call_from("127.0.0.1:40000".parse().unwrap(), app, action, data).await
     }
 
     #[tokio::test]
@@ -423,7 +513,27 @@ mod tests {
         assert_eq!(next["peers"], json!([]));
     }
 
-    async fn send_answer(app: &App, room: &Value, generation: &str, key: &Value) -> ApiResult {
+    async fn send_answer(app: &App, room: &Value, generation: &str, key: &Value) {
+        call(
+            app,
+            "signal",
+            json!({
+                "id": room["id"],
+                "key": key,
+                "generation": generation,
+                "signal": {"type": "answer", "data": {"type": "answer", "sdp": "v1"}}
+            }),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn send_answer_result(
+        app: &App,
+        room: &Value,
+        generation: &str,
+        key: &Value,
+    ) -> ApiResult {
         call(
             app,
             "signal",
@@ -456,19 +566,18 @@ mod tests {
             .0;
         let generation = viewer["generation"].as_str().unwrap();
         for _ in 0..2 {
-            send_answer(&app, &room, generation, &viewer["key"])
+            let _ = send_answer(&app, &room, generation, &viewer["key"])
                 .await
-                .unwrap()
                 .unwrap();
         }
         let mut query = json!({"id":room["id"], "key":room["key"]});
         query["offsets"] = offsets(generation, 1);
-        let state = call(&app, "state", query.clone()).await.unwrap().unwrap().0;
+        let state = call(&app, "state", query.clone()).await.unwrap().0;
         let signals = state["peers"][0]["signals"].as_array().unwrap();
         assert_eq!(signals.len(), 1, "entrega apenas o sinal não confirmado");
         // O prefixo confirmado foi removido: um offset regredido não reentrega o primeiro sinal.
         query["offsets"] = offsets(generation, 0);
-        let again = call(&app, "state", query).await.unwrap().unwrap().0;
+        let again = call(&app, "state", query).await.unwrap().0;
         let signals = again["peers"][0]["signals"].as_array().unwrap();
         assert_eq!(signals.len(), 1);
         assert_eq!(signals[0]["data"]["sdp"], "v1");
@@ -487,9 +596,8 @@ mod tests {
             .0;
         let generation = viewer["generation"].as_str().unwrap().to_string();
         for _ in 0..96 {
-            send_answer(&app, &room, &generation, &viewer["key"])
+            let _ = send_answer(&app, &room, &generation, &viewer["key"])
                 .await
-                .unwrap()
                 .unwrap();
         }
         let full = send_answer(&app, &room, &generation, &viewer["key"])
@@ -498,10 +606,44 @@ mod tests {
         assert_eq!(full.0, StatusCode::TOO_MANY_REQUESTS);
         // O anfitrião confirma tudo; a fila pendente esvazia e o envio volta a funcionar.
         let ack = json!({"id":room["id"], "key":room["key"], "offsets": offsets(&generation, 96)});
-        call(&app, "state", ack).await.unwrap().unwrap();
-        send_answer(&app, &room, &generation, &viewer["key"])
+        let _ = call(&app, "state", ack).await.unwrap();
+        let _ = send_answer(&app, &room, &generation, &viewer["key"])
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn creations_are_rate_limited_per_ip() {
+        let app = app();
+        for _ in 0..CREATE_LIMIT {
+            assert!(call(&app, "create", json!({"key":"local"})).await.is_ok());
+        }
+        let error = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::TOO_MANY_REQUESTS);
+        // Um IP diferente tem cota própria e continua criando salas.
+        let other = "127.0.0.1:40001".parse().unwrap();
+        assert!(
+            call_from(other, &app, "create", json!({"key":"local"}))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn joins_are_rate_limited_per_ip() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
             .await
             .unwrap()
-            .unwrap();
+            .0;
+        let join = json!({"id":room["id"]});
+        // Tentativas contam para a cota mesmo quando a sala responde conflito.
+        for _ in 0..JOIN_LIMIT {
+            let _ = call(&app, "join", join.clone()).await;
+        }
+        let error = call(&app, "join", join).await.unwrap_err();
+        assert_eq!(error.0, StatusCode::TOO_MANY_REQUESTS);
     }
 }

@@ -1,0 +1,42 @@
+# =============================================================================
+# Netlify — alternativa 100% grátis para publicar o site Telinha
+# (mesmo papel do vercel.json; os dois podem coexistir sem conflito)
+#
+# Configuração no Netlify (uma única vez):
+#   1. Add new site → Import from Git → felipinhobxd/Telinha
+#   2. Em "Environment variables", cadastre (valores PÚBLICOS do Supabase):
+#        SUPABASE_URL              ex.: https://SEU-PROJETO.supabase.co
+#        SUPABASE_PUBLISHABLE_KEY  chave publishable (sb_publishable_...)
+#      O build (build.mjs) exige as duas em BUILD-TIME; sem elas falha claro.
+#
+# O site é estático (dist/ gerado por esbuild) com paths relativos, funcionando
+# em domínio próprio ou em subcaminho. Cache-Control foi omitido de propósito:
+# o Netlify já serve assets com hash como imutáveis por padrão.
+# =============================================================================
+
+[build]
+  # npm run build → node build.mjs → gera dist/
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  # O README exige Node 22+; fixamos a versão para não depender do padrão.
+  NODE_VERSION = "22"
+
+# -----------------------------------------------------------------------------
+# Headers de segurança (espelham vercel.json, adaptados ao formato Netlify)
+# -----------------------------------------------------------------------------
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "display-capture=(self), camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    # CSP ampla nesta camada HTTP: o build injeta uma <meta> CSP restrita por
+    # origin (apenas o domínio do site e o projeto Supabase), que é MAIS
+    # estritiva. Várias CSPs se aplicam por interseção, então a política
+    # efetiva fica restrita pela meta; esta é a rede de segurança válida
+    # para qualquer domínio ou subcaminho possível.
+    Content-Security-Policy = "default-src 'self'; connect-src 'self' https: wss:; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

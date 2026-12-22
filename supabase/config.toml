@@ -1,7 +1,22 @@
+# ⚠️ Ao linkar o SEU próprio projeto (R$0), ajuste o ID abaixo pelo do seu projeto:
+# Dashboard -> Project Settings -> General -> Reference ID, ou `supabase link --project-ref <seu-ref>`.
 project_id = "telinha"
 [auth]
 enable_anonymous_sign_ins = true
 
+# Limites de abuso do Auth (opcional). O painel (Dashboard -> Authentication) também
+# permite ajustar rate limits em projetos hospedados; no `supabase start` local, vale
+# este arquivo. Descomente se a sua versão do CLI suportar os campos:
+# [auth.rate_limit]
+# # Criações de usuários anônimos por hora por IP — protege a cota grátis do projeto
+# # (o app Telinha usa sign-in anônimo para identificar espectadores).
+# anonymous_users = 30
+# # Envios de e-mail por hora (não usado pelo Telinha; manter baixo por segurança).
+# email_sent = 2
+
 [functions.turn]
 # JWT is checked with Auth /user and the caller's identity is checked again by PostgreSQL.
-verify_jwt = false
+# verify_jwt=true = defesa em profundidade: a plataforma recusa JWT inválido ANTES de
+# invocar a função. A função TAMBÉM revalida via GET /auth/v1/user — mantenha as duas camadas.
+# (Preflights CORS/OPTIONS não passam por verify_jwt na plataforma, então o CORS segue ok.)
+verify_jwt = true

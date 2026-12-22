@@ -1,4 +1,4 @@
-use axum::{Json, Router, routing::post};
+use axum::{Json, Router, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use std::{
     env,
@@ -32,13 +32,27 @@ impl Drop for Tunnel {
 }
 
 fn start_tunnel(state: &Arc<Mutex<Tunnel>>, port: u16) -> std::io::Result<()> {
-    let bundled = env::current_exe()?.with_file_name("cloudflared.exe");
-    let executable = if bundled.exists() {
-        bundled
-    } else {
-        PathBuf::from("cloudflared.exe")
-    };
+    // Exige a cópia ao lado do executável do Telinha: nunca resolve pelo PATH,
+    // que permitiria um cloudflared substituído por outro programa (hijack).
+    let executable = env::current_exe()?.with_file_name("cloudflared.exe");
+    if !executable.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "cloudflared.exe não está na mesma pasta do executável do Telinha.",
+        ));
+    }
     spawn_connector(state, port, executable)
+}
+
+/// Igualdade em tempo constante para comparar a chave sem expor o conteúdo
+/// pelo tempo de resposta (sem dependências externas).
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = a.len() ^ b.len();
+    for (x, y) in a.iter().zip(b) {
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
 }
 
 fn spawn_connector(
@@ -122,21 +136,32 @@ pub fn launch(router: Router, port: u16, key: String) -> std::io::Result<Router>
     let heartbeat = last_seen.clone();
     let tunnel = state.clone();
     let router = router.route("/desktop", post(move |Json(body): Json<Value>| async move {
-        if body["key"] != key {
-            return Json(json!({"error":"Acesso negado."}));
+        if !constant_time_eq(body["key"].as_str().unwrap_or_default(), &key) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error":"Acesso negado."})),
+            );
         }
         *heartbeat.lock().unwrap() = Instant::now();
         match body["action"].as_str() {
             Some("open") => {
-                if start_tunnel(&tunnel, port).is_err() {
-                    return Json(json!({"error":"Abra o Telinha pelo pacote completo ou instale o cloudflared."}));
+                if let Err(error) = start_tunnel(&tunnel, port) {
+                    let message = if error.kind() == std::io::ErrorKind::NotFound {
+                        "Coloque o cloudflared.exe na mesma pasta do executável do Telinha."
+                    } else {
+                        "Abra o Telinha pelo pacote completo ou instale o cloudflared."
+                    };
+                    return (StatusCode::OK, Json(json!({"error": message})));
                 }
             }
             Some("close") => *tunnel.lock().unwrap() = Tunnel::default(),
             _ => {}
         }
         let info = tunnel.lock().unwrap();
-        Json(json!({"url": info.address, "error": info.error, "running": info.child.is_some()}))
+        (
+            StatusCode::OK,
+            Json(json!({"url": info.address, "error": info.error, "running": info.child.is_some()})),
+        )
     }));
     let browser = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
         .iter()
@@ -187,5 +212,14 @@ mod tests {
         let info = shared.lock().unwrap();
         assert!(info.address.is_none());
         assert!(info.child.is_none());
+    }
+
+    #[test]
+    fn constant_time_eq_compares_content_only() {
+        assert!(constant_time_eq("", ""));
+        assert!(constant_time_eq("abc", "abc"));
+        assert!(!constant_time_eq("abc", "abd"));
+        assert!(!constant_time_eq("abc", "abcd"));
+        assert!(!constant_time_eq("", "a"));
     }
 }

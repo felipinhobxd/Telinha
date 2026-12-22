@@ -11,10 +11,39 @@ export async function login(wake) {
   const result = cached.data.session ? cached : await db.auth.signInAnonymously();
   if (result.error) throw result.error;
   const session = result.data.session;
-  await db.realtime.setAuth(session.access_token);
-  db.channel('telinha:' + session.user.id, {config:{ private:true }})
-    .on('broadcast', {event:'sync'}, wake)
-    .subscribe(state => { if (state === 'SUBSCRIBED') wake(); });
+  // Sem o token no Realtime o canal privado não recebe broadcasts e todo o "wake" de
+  // sinalização morre em silêncio; a falha vira um erro claro para o chamador tratar.
+  try {
+    await db.realtime.setAuth(session.access_token);
+  } catch (err) {
+    throw Error('Não foi possível autenticar o canal em tempo real: ' + (err?.message || 'erro desconhecido'));
+  }
+  // Nota: o supabase-js renova a sessão sozinho, mas o token do Realtime fixado acima
+  // (setAuth) não é reaplicado após a renovação — se o canal cair horas depois, só um
+  // novo login (recarregar a página) restaura o token. Este módulo não tem heartbeat/presence.
+  const topic = 'telinha:' + session.user.id;
+  let channel = null; // canal atual (null durante o backoff de re-conexão)
+  let attempt = 0;    // falhas seguidas; zera ao voltar a SUBSCRIBED
+
+  function subscribe() {
+    const chan = db.channel(topic, {config:{ private:true }});
+    channel = chan;
+    chan.on('broadcast', {event:'sync'}, wake)
+      .subscribe(state => {
+        if (channel !== chan) return; // evento tardio de um canal já substituído
+        if (state === 'SUBSCRIBED') {
+          attempt = 0;
+          wake();
+        } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') {
+          // Backoff exponencial: 1s → 2s → 4s → … com teto de 30s.
+          const delay = Math.min(1000 * 2 ** attempt++, 30000);
+          channel = null;
+          // Remove o canal antigo antes de re-assinar para não haver assinatura duplicada.
+          db.removeChannel(chan).catch(() => {}).finally(() => setTimeout(subscribe, delay));
+        }
+      });
+  }
+  subscribe();
   return session.user.id;
 }
 
