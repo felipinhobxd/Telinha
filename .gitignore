@@ -7,3 +7,13 @@ supabase/.temp/
 !deploy/coturn/.env.example
 dist/
 launcher/target/
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Netlify (build local)
+.netlify/
