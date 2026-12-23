@@ -666,7 +666,11 @@ mod tests {
 
         // Um IP realmente diferente mantém sua própria cota.
         let other_ip = "127.0.0.2:40000".parse().unwrap();
-        assert!(call_from(other_ip, &app, "create", json!({"key":"local"})).await.is_ok());
+        assert!(
+            call_from(other_ip, &app, "create", json!({"key":"local"}))
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
