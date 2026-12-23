@@ -10,7 +10,7 @@ mod desktop;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, Path, State},
-    http::{HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, Response},
     routing::{get, post},
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -51,12 +51,27 @@ type Window = (Vec<Instant>, Vec<Instant>);
 #[derive(Default)]
 struct Limiter {
     // Por IP: (criações, entradas) feitas dentro da janela atual.
-    hits: Mutex<HashMap<SocketAddr, Window>>,
+    hits: Mutex<HashMap<IpAddr, Window>>,
+}
+
+// O cabeçalho só é confiável quando a origem é o servidor local do modo desktop,
+// alcançável externamente apenas pelo Cloudflare Tunnel iniciado pelo próprio app.
+fn client_ip(peer: SocketAddr, headers: &HeaderMap, trust_cloudflare: bool) -> IpAddr {
+    if trust_cloudflare {
+        if let Some(ip) = headers
+            .get("cf-connecting-ip")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<IpAddr>().ok())
+        {
+            return ip;
+        }
+    }
+    peer.ip()
 }
 
 impl Limiter {
     /// Registra o pedido e informa se o IP ainda tem cota no minuto corrente.
-    fn allow(&self, ip: SocketAddr, create: bool) -> bool {
+    fn allow(&self, ip: IpAddr, create: bool) -> bool {
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         // Poda preguiçosa: com o mapa grande, descarta IPs sem pedidos recentes.
@@ -132,12 +147,17 @@ fn token() -> Result<String, (StatusCode, Json<Value>)> {
 
 async fn api(
     State(app): State<App>,
-    ConnectInfo(ip): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Path(action): Path<String>,
     body: Result<Json<Message>, axum::extract::rejection::JsonRejection>,
 ) -> ApiResult {
     let Json(body) =
         body.map_err(|e| failure(e.status(), "Mensagem inválida ou grande demais."))?;
+    // No modo desktop, o origin fica preso a 127.0.0.1 e recebe tráfego via Cloudflare
+    // Tunnel. Nesse caso, CF-Connecting-IP identifica o visitante real. Nos demais
+    // modos, nunca confiamos em cabeçalhos encaminhados fornecidos pelo cliente.
+    let ip = client_ip(peer, &headers, app.desktop_key.is_some());
     if (action == "create" || action == "join") && !app.limits.allow(ip, action == "create") {
         return Err(failure(
             StatusCode::TOO_MANY_REQUESTS,
@@ -458,6 +478,7 @@ mod tests {
         api(
             State(app.clone()),
             ConnectInfo(ip),
+            HeaderMap::new(),
             Path(action.to_string()),
             Ok(Json(serde_json::from_value(data).unwrap())),
         )
@@ -604,6 +625,27 @@ mod tests {
         send_answer(&app, &room, &generation, &viewer["key"]).await;
     }
 
+    #[test]
+    fn cloudflare_client_ip_is_used_only_for_the_local_tunnel_mode() {
+        let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-connecting-ip", "203.0.113.9".parse().unwrap());
+
+        let trusted = client_ip(peer, &headers, true);
+        assert_eq!(trusted, "203.0.113.9".parse::<IpAddr>().unwrap());
+
+        let untrusted = client_ip(peer, &headers, false);
+        assert_eq!(untrusted, peer.ip());
+    }
+
+    #[test]
+    fn invalid_cloudflare_client_ip_falls_back_to_peer_ip() {
+        let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-connecting-ip", "not-an-ip".parse().unwrap());
+        assert_eq!(client_ip(peer, &headers, true), peer.ip());
+    }
+
     #[tokio::test]
     async fn creations_are_rate_limited_per_ip() {
         let app = app();
@@ -615,12 +657,16 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.0, StatusCode::TOO_MANY_REQUESTS);
         // Um IP diferente tem cota própria e continua criando salas.
-        let other = "127.0.0.1:40001".parse().unwrap();
-        assert!(
-            call_from(other, &app, "create", json!({"key":"local"}))
-                .await
-                .is_ok()
-        );
+        // Outra porta do mesmo IP NÃO cria uma cota nova.
+        let same_ip_new_port = "127.0.0.1:40001".parse().unwrap();
+        let same_ip = call_from(same_ip_new_port, &app, "create", json!({"key":"local"}))
+            .await
+            .unwrap_err();
+        assert_eq!(same_ip.0, StatusCode::TOO_MANY_REQUESTS);
+
+        // Um IP realmente diferente mantém sua própria cota.
+        let other_ip = "127.0.0.2:40000".parse().unwrap();
+        assert!(call_from(other_ip, &app, "create", json!({"key":"local"})).await.is_ok());
     }
 
     #[tokio::test]
