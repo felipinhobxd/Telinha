@@ -14,8 +14,11 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/access.mjs && node tests/browser.mjs",
-    "test:db": "node tests/access.mjs",
-    "test:browser": "node tests/browser.mjs"
+    "test": "node tests/schema.mjs && node tests/authorization.mjs && node tests/access.mjs && node tests/build.mjs && node tests/browser.mjs",
+    "test:db": "node tests/schema.mjs && node tests/authorization.mjs && node tests/access.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "test:schema": "node tests/schema.mjs",
+    "test:authorization": "node tests/authorization.mjs",
+    "test:build": "node tests/build.mjs"
   }
 }
