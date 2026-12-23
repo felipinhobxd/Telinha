@@ -40,6 +40,105 @@ const ERRORS: Record<number, { code: string; error: string }> = {
 
 type Environment = { get(name: string): string | undefined };
 
+const MAX_REQUEST_BODY_BYTES = 256;
+const MAX_ICE_SERVERS = 16;
+const MAX_ICE_URLS = 32;
+
+function normalizeSupabaseUrl(value: string | undefined): string | null {
+  if (!value?.trim()) return null;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+        parsed.search || parsed.hash || parsed.pathname !== '/') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function isSecureEndpoint(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !!parsed.hostname && !parsed.username &&
+      !parsed.password && !parsed.hash;
+  } catch {
+    return false;
+  }
+}
+
+async function readLimitedBody(req: Request): Promise<
+  { ok: true; text: string } | { ok: false; reason: 'too_large' | 'invalid_utf8' }
+> {
+  const reader = req.body?.getReader();
+  if (!reader) return { ok: true, text: '' };
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel();
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    return { ok: false, reason: 'invalid_utf8' };
+  } finally {
+    try { reader.releaseLock(); } catch { /* reader may already be released */ }
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+  } catch {
+    return { ok: false, reason: 'invalid_utf8' };
+  }
+}
+
+export function validateIceServers(input: unknown): Array<Record<string, unknown>> | null {
+  if (!Array.isArray(input) || input.length === 0 || input.length > MAX_ICE_SERVERS) return null;
+  const output: Array<Record<string, unknown>> = [];
+  let totalUrls = 0;
+  for (const item of input) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const server = item as Record<string, unknown>;
+    const rawUrls = server.urls;
+    const urls = typeof rawUrls === 'string' ? [rawUrls] : rawUrls;
+    if (!Array.isArray(urls) || urls.length === 0 || urls.length > MAX_ICE_URLS) return null;
+    totalUrls += urls.length;
+    if (totalUrls > MAX_ICE_URLS) return null;
+    if (urls.some(url => typeof url !== 'string' || url.length > 1024 ||
+      !/^(stun|stuns|turn|turns):[^\s]+$/i.test(url))) return null;
+
+    const hasTurn = urls.some(url => /^(turn|turns):/i.test(url as string));
+    const username = server.username;
+    const credential = server.credential;
+    if (username !== undefined && (typeof username !== 'string' || !username ||
+      username.length > 512 || /[\u0000-\u001f\u007f]/.test(username))) return null;
+    if (credential !== undefined && (typeof credential !== 'string' || !credential ||
+      credential.length > 1024 || /[\u0000-\u001f\u007f]/.test(credential))) return null;
+    if ((username === undefined) !== (credential === undefined)) return null;
+    if (hasTurn && (typeof username !== 'string' || typeof credential !== 'string')) return null;
+    if (server.credentialType !== undefined && server.credentialType !== 'password') return null;
+
+    const normalized: Record<string, unknown> = {
+      urls: typeof rawUrls === 'string' ? rawUrls : [...urls],
+    };
+    if (username !== undefined) normalized.username = username;
+    if (credential !== undefined) normalized.credential = credential;
+    if (server.credentialType !== undefined) normalized.credentialType = 'password';
+    output.push(normalized);
+  }
+  return output;
+}
+
 export function createHandler(env: Environment, upstreamFetch: typeof fetch = fetch) {
   const origin = (env.get('SITE_ORIGIN') ?? '').trim();
   const expectedOrigin = normOrigin(origin);
@@ -59,19 +158,31 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
     if (req.method !== 'POST') return fail(405, 'Método não permitido. Use POST.');
     const authorization = req.headers.get('authorization');
     if (!authorization?.startsWith('Bearer ')) return fail(401);
-    const url = env.get('SUPABASE_URL')!;
-    const auth = { authorization, apikey: env.get('SUPABASE_ANON_KEY')!, 'Content-Type': 'application/json' };
+    const url = normalizeSupabaseUrl(env.get('SUPABASE_URL'));
+    const anonKey = env.get('SUPABASE_ANON_KEY')?.trim();
+    if (!url || !anonKey || /[\r\n]/.test(anonKey)) {
+      return fail(503, 'Configuração do Supabase inválida ou incompleta na Edge Function (SUPABASE_URL e SUPABASE_ANON_KEY).');
+    }
+    const declaredLength = Number(req.headers.get('content-length'));
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BODY_BYTES) {
+      return fail(413, 'Corpo da requisição muito grande.');
+    }
+    const auth = { authorization, apikey: anonKey, 'Content-Type': 'application/json' };
     try {
       // Revalida a identidade no Auth (defesa em profundidade; verify_jwt=true já filtra na plataforma).
       const user = await upstreamFetch(url + '/auth/v1/user', { headers: auth });
       const session = await user.json().catch(() => null);
       if (!user.ok || !session?.id) return fail(401);
       const userId = String(session.id);
-      const text = await req.text();
-      if (text.length > 256) return fail(413, 'Corpo da requisição muito grande.');
+      const bodyText = await readLimitedBody(req);
+      if (!bodyText.ok) {
+        return bodyText.reason === 'too_large'
+          ? fail(413, 'Corpo da requisição muito grande.')
+          : fail(400, 'Corpo da requisição precisa usar UTF-8 válido.');
+      }
       let body: unknown;
       try {
-        body = JSON.parse(text);
+        body = JSON.parse(bodyText.text);
       } catch {
         return fail(400, 'Corpo da requisição inválido: JSON esperado.');
       }
@@ -106,6 +217,7 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
       // turn(s):, porta padrão e barra final; IPv6 literal ganha colchetes no URI.
       const coturnHost = normalizeCoturnHost(env.get('COTURN_HOST') ?? '');
       if (coturnSecret && coturnHost) {
+        if (!isValidCoturnHost(coturnHost)) return fail(503, 'COTURN_HOST precisa ser um hostname, IPv4 ou IPv6 válido.');
         // Credencial efêmera de 10 minutos, igual ao ttl do Modo B.
         const exp = Math.floor(Date.now() / 1000) + 600;
         const username = `${exp}:${userId}`;
@@ -126,6 +238,7 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
       // revalida usuário/sala/quota (código acima) e repassa — nenhum segredo vai ao frontend.
       const meteredUrl = (env.get('METERED_TURN_API') ?? '').trim();
       if (meteredUrl) {
+        if (!isSecureEndpoint(meteredUrl)) return fail(503, 'METERED_TURN_API precisa ser uma URL HTTPS válida.');
         let meteredResponse: Response;
         try {
           meteredResponse = await upstreamFetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
@@ -136,8 +249,9 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
         if (!meteredResponse.ok) return fail(502, 'Provedor TURN (Metered) retornou erro ' + meteredResponse.status + '.');
         const meteredData = await meteredResponse.json().catch(() => null);
         const list = Array.isArray(meteredData) ? meteredData : meteredData?.iceServers;
-        if (!Array.isArray(list) || list.length === 0) return fail(502, 'Resposta inválida do provedor TURN (Metered).');
-        return reply(200, { iceServers: list });
+        const iceServers = validateIceServers(list);
+        if (!iceServers) return fail(502, 'Resposta inválida do provedor TURN (Metered): servidores ICE malformados.');
+        return reply(200, { iceServers });
       }
 
       // ---------- MODO B: Cloudflare Calls TURN (conta gratuita própria) ----------
@@ -157,8 +271,9 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
       if (response.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
       if (!response.ok) return fail(502, 'Provedor TURN (Cloudflare) retornou erro ' + response.status + '.');
       const data = await response.json().catch(() => null);
-      if (!data || !Array.isArray(data.iceServers)) return fail(502, 'Resposta inválida do provedor TURN (Cloudflare).');
-      return reply(200, { iceServers: data.iceServers });
+      const iceServers = validateIceServers(data?.iceServers);
+      if (!iceServers) return fail(502, 'Resposta inválida do provedor TURN (Cloudflare): servidores ICE malformados.');
+      return reply(200, { iceServers });
     } catch {
       return fail(502, 'Falha inesperada ao emitir credenciais. Tente novamente.');
     }
@@ -166,6 +281,16 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
 }
 
 if (import.meta.main) Deno.serve(createHandler(Deno.env));
+
+function isValidCoturnHost(host: string): boolean {
+  if (!host || host.length > 253 || /[\s/\\?#@]/.test(host)) return false;
+  if (host.startsWith('[') && host.endsWith(']')) {
+    try { return new URL('http://' + host + '/').hostname.length > 0; } catch { return false; }
+  }
+  if (host.includes(':')) return false;
+  return host.split('.').every(label => label.length > 0 && label.length <= 63 &&
+    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
+}
 
 export function normalizeCoturnHost(value: string): string {
   let host = value.trim()

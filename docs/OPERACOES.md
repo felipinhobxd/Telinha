@@ -11,7 +11,9 @@ Este documento separa o que já está **implementado e testado localmente** do q
   - `20261222000000_hardening.sql` — códigos de amigo com 16 símbolos sem ambiguidade, busca case-insensitive, quota anti-enumeração para `add`, comentários LGPD na exclusão de conta.
 - Cliente (`web/`): re-tentativa de sinais com deduplicação, restart ICE adiado durante negociação, reconstrução de conexão pelo anfitrião, qualidade automática por espectador, beacon de saída, exclusão de conta.
 - Testes locais verdes: `npm test` (access + browser/E2E), `cargo test --locked`; clippy e fmt limpos.
-- CI: `build.yml` (fmt/clippy/test, E2E do browser, launcher e release por tag `v*`) e `pages.yml` (deploy do site no GitHub Pages).
+- CI: `build.yml` (fmt/clippy/test, E2E do browser, launcher e release por tag `v*`) e `pages.yml` (deploy do site no GitHub Pages). As Actions externas são fixadas por SHA; Dependabot monitora workflows, npm e Cargo; o job de build do Pages não recebe permissões de deploy.
+- PWA: o Service Worker só troca para a versão nova depois de armazenar HTML, JavaScript e CSS; manifesto/ícones são opcionais e uma instalação incompleta preserva o cache anterior.
+- TURN Edge Function: a configuração Supabase é validada antes do upstream; o corpo HTTP é limitado em bytes durante a leitura; URLs de provedor precisam ser HTTPS; respostas ICE são validadas antes de chegar ao navegador.
 
 ## 2. Supabase (projeto de teste dedicado)
 
@@ -26,7 +28,8 @@ Este documento separa o que já está **implementado e testado localmente** do q
    supabase db push
    ```
 4. Confirme no painel: job `telinha-expire` (cron, a cada minuto), esquema `telinha` **fora** dos esquemas expostos na API, função `public.telinha_room` executável apenas por `authenticated`.
-5. Configure limites de API (Dashboard → Settings → API) e monitore o uso de Realtime.
+5. Configure limites de API e de cadastro anônimo (Dashboard → Settings → API / Authentication), monitore o uso de Realtime e acompanhe criação anônima anormal. As quotas da aplicação são por UID: elas reduzem abuso por conta, mas **não** impedem sozinhas automação que crie várias contas anônimas.
+6. Não habilite CAPTCHA no Auth sem integrar o token no cliente e no fluxo de autenticação. A interface atual não envia `captchaToken`; ativar a exigência no painel sem essa integração pode impedir novos logins anônimos.
 
 ## 3. Hospedagem do frontend
 
@@ -41,11 +44,11 @@ Este documento separa o que já está **implementado e testado localmente** do q
 2. **Metered Open Relay (Modo M, recomendado)**: secret `METERED_TURN_API` (URL da REST API de credenciais do dashboard Metered). Detalhes em `DEPLOY-GRATIS.md`, seção 4A.
 3. **Cloudflare TURN (Modo B)**: secrets `TURN_KEY_ID` + `TURN_API_TOKEN`. Detalhes em `DEPLOY-GRATIS.md`, seção 4C.
 
-Comportamento implementado na edge function `turn`: JWT validado contra Auth, autorização revalidada no banco (op `turn`), 6 emissões/minuto por identidade, TTL de 10 min; o cliente renova as credenciais 2 min antes de expirar, sem tocar em conexões existentes; 429 do provedor vira indisponibilidade temporária.
+Comportamento implementado na edge function `turn`: JWT validado contra Auth, autorização revalidada no banco (op `turn`), 6 emissões/minuto por identidade, TTL de 10 min; o cliente renova as credenciais 2 min antes de expirar, sem tocar em conexões existentes; 429 do provedor vira indisponibilidade temporária. A função também exige `SUPABASE_URL` HTTPS e `SUPABASE_ANON_KEY`, exige HTTPS para Metered, limita o corpo da requisição a 256 bytes e recusa respostas ICE com esquema, credenciais ou tamanho inválidos.
 
 ## 5. Validação que exige infraestrutura real (checklist manual)
 
-- Conexão via **relay TURN de verdade** (confirme em `edge://webrtc-internals` que o par selecionado é `relay`).
+- Conexão via **relay TURN de verdade** (confirme em `edge://webrtc-internals` que o par selecionado é `relay`). Os testes automatizados validam geração, autenticação, quotas, formato de URLs e contratos das respostas dos provedores com mocks, mas não conseguem provar conectividade UDP/TCP/TLS, NAT traversal ou consumo de banda do serviço real.
 - **ICE restart trocando de rede** durante a transmissão (Wi-Fi → cabo/hotspot) — o vídeo deve voltar sem criar nova sala.
 - **Áudio estéreo da tela** chegando ao espectador.
 - Queda da API (bloquear rede por ~1 min) com retomada da sinalização.
