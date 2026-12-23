@@ -31,6 +31,27 @@ try {
   assert.equal((await call(viewers[4],'state',seats[4])).status,'denied');
   console.log('OK • amigos, moderação, isolamento, limite, TURN e tamanho');
 
+  // Concorrência: cinco espectadores pedem aprovação ao mesmo tempo.
+  // O lock da sala precisa serializar a decisão e nunca ultrapassar quatro assentos.
+  const raceHost=await identity('Host concorrente');
+  const raceViewers=await Promise.all(Array.from({length:5},(_,i)=>identity('Concorrente '+i)));
+  const raceRoom=await call(raceHost,'create');
+  const raceSeats=await Promise.all(raceViewers.map(async viewer=>({
+    ...raceRoom,
+    ...await call(viewer,'join',raceRoom)
+  })));
+  const raceResults=await Promise.allSettled(
+    raceSeats.map(seat=>call(raceHost,'approve',seat))
+  );
+  const raceApproved=raceResults.filter(result=>result.status==='fulfilled');
+  const raceRejected=raceResults.filter(result=>result.status==='rejected');
+  assert.equal(raceApproved.length,4,'exatamente quatro aprovações devem vencer a disputa');
+  assert.equal(raceRejected.length,1,'a quinta aprovação simultânea deve ser recusada');
+  assert.match(raceRejected[0].reason.message,/quatro/i,'a recusa precisa informar o limite de espectadores');
+  const raceState=await call(raceHost,'state',raceRoom);
+  assert.equal(raceState.peers.length,4,'o estado final nunca pode conter mais de quatro espectadores');
+  console.log('OK • cinco aprovações concorrentes respeitam atomicamente o limite de quatro');
+
   // Exclusão de conta: perfil, amizades, salas propias e assentos desaparecem.
   const leaver=users[5];
   await call(leaver,'profile',{name:'Efêmero'});
