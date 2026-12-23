@@ -41,7 +41,7 @@ npm run build   # gera dist/
 
 ```powershell
 npm run test:db        # autorização, ACK, moderação e quotas (PGlite)
-npm run test:concurrency # cinco aprovações simultâneas em PostgreSQL com conexões independentes (requer DATABASE_URL e psql)
+npm run test:concurrency # concorrência de espectadores e quota de códigos inválidos em PostgreSQL real (requer DATABASE_URL e psql)
 npm run test:browser   # E2E: 4 vídeos, quedas, sinalização, recarga e expulsão (Playwright/Edge)
 npm run test:sw        # Service Worker: instalação, assets essenciais, cache parcial e rollback
 npm run test:workflows # actions imutáveis, permissões mínimas e atualização de dependências
@@ -54,7 +54,7 @@ cargo fmt --check
 O que cada camada cobre de verdade:
 
 - **`test:db`**: executa as migrations em PGlite e valida RLS/RPC — isolamento entre usuários, limite sequencial de espectadores, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta e rate limit de tentativas de códigos inválidos. PGlite é single-connection; por isso não é usado para alegar concorrência real.
-- **`test:concurrency`**: aplica as migrations em um serviço PostgreSQL do GitHub Actions e disputa cinco aprovações em cinco conexões independentes; exatamente quatro devem passar.
+- **`test:concurrency`**: aplica as migrations em PostgreSQL real; disputa cinco aprovações em conexões independentes (quatro passam) e confirma que dez códigos inválidos consomem a quota e a 11ª tentativa é bloqueada.
 - **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
 - **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
 - **`test:workflows`**: verifica SHAs imutáveis em todos os workflows, permissões mínimas, checks de segurança, CodeQL e auditoria de dependências e configuração do Dependabot.

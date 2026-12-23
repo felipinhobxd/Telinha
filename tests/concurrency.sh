@@ -129,4 +129,23 @@ state_json="$(call_rpc "$host" state "{\"id\":\"$room_id\"}")"
 peer_count="$(jq -er '.peers | length' <<<"$state_json")"
 [[ "$peer_count" -eq 4 ]] || { echo "Estado final contém $peer_count espectadores"; exit 1; }
 
-echo "OK • PostgreSQL real: cinco aprovações simultâneas, quatro aceitas e uma recusada"
+# A correção principal da PR também é validada em PostgreSQL real: respostas
+# inválidas são retornadas como JSON para confirmar a transação e gravar a quota.
+guesser="$(new_uid)"
+call_rpc "$guesser" profile '{"name":"Tentativas inválidas"}' >/dev/null
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  invalid_args="$(printf '{"code":"INVALIDO-%s"}' "$n")"
+  invalid_result="$(call_rpc "$guesser" add "$invalid_args")"
+  invalid_error="$(jq -er '.error' <<<"$invalid_result")"
+  [[ "$invalid_error" == "Código de amigo inválido." ]] || {
+    echo "Resposta inesperada para código inválido: $invalid_error"
+    exit 1
+  }
+done
+if call_rpc "$guesser" add '{"code":"OUTRO-INVALIDO"}' >/dev/null 2>"$TMP/rate-limit-error"; then
+  echo "A 11ª tentativa inválida deveria consumir a quota e ser bloqueada"
+  exit 1
+fi
+grep -F 'Limite atingido. Tente em um minuto.' "$TMP/rate-limit-error" >/dev/null
+
+echo "OK • PostgreSQL real: 4/5 aprovações simultâneas e quota de códigos inválidos confirmada"

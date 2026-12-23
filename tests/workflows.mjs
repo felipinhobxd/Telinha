@@ -23,6 +23,10 @@ assert.match(build,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'buil
 assert.match(security,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'segurança deve cancelar execuções antigas da mesma PR');
 assert.match(build,/image: postgres:17\.4/,'o teste concorrente precisa usar PostgreSQL');
 assert.match(build,/run: npm run test:concurrency/,'CI precisa executar o teste de concorrência');
+const concurrencyTest=(await readFile(path.join(root,'tests','concurrency.sh'),'utf8')).replace(/\r\n/g,'\n');
+assert.match(concurrencyTest,/INVALIDO-/,'PostgreSQL real precisa testar códigos de amizade inválidos');
+assert.match(concurrencyTest,/11ª tentativa inválida/,'PostgreSQL real precisa bloquear a 11ª tentativa inválida');
+assert.match(concurrencyTest,/Limite atingido\. Tente em um minuto\./,'teste real precisa confirmar que a quota foi persistida');
 assert.match(build,/needs: \[rust, web, edge, concurrency\]/,'a compilação Windows precisa aguardar os testes de concorrência');
 assert.match(pages,/^permissions:\n  contents: read\n/m,'permissões globais devem ser somente leitura');
 assert.doesNotMatch(pages,/^  pages: write\s*$/m,'build não pode herdar pages:write');
