@@ -57,14 +57,13 @@ struct Limiter {
 // O cabeçalho só é confiável quando a origem é o servidor local do modo desktop,
 // alcançável externamente apenas pelo Cloudflare Tunnel iniciado pelo próprio app.
 fn client_ip(peer: SocketAddr, headers: &HeaderMap, trust_cloudflare: bool) -> IpAddr {
-    if trust_cloudflare {
-        if let Some(ip) = headers
+    if trust_cloudflare
+        && let Some(ip) = headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<IpAddr>().ok())
-        {
-            return ip;
-        }
+    {
+        return ip;
     }
     peer.ip()
 }
