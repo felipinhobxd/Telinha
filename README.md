@@ -40,7 +40,8 @@ npm run build   # gera dist/
 ## Testes
 
 ```powershell
-npm run test:db        # autorização, ACK de sinalização, moderação, quotas (PGlite)
+npm run test:db        # autorização, ACK, moderação e quotas (PGlite)
+npm run test:concurrency # cinco aprovações simultâneas em PostgreSQL com conexões independentes (requer DATABASE_URL e psql)
 npm run test:browser   # E2E: 4 vídeos, quedas, sinalização, recarga e expulsão (Playwright/Edge)
 npm run test:sw        # Service Worker: instalação, assets essenciais, cache parcial e rollback
 npm run test:workflows # actions imutáveis, permissões mínimas e atualização de dependências
@@ -52,7 +53,8 @@ cargo fmt --check
 
 O que cada camada cobre de verdade:
 
-- **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta e rate limit de tentativas de códigos inválidos.
+- **`test:db`**: executa as migrations em PGlite e valida RLS/RPC — isolamento entre usuários, limite sequencial de espectadores, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta e rate limit de tentativas de códigos inválidos. PGlite é single-connection; por isso não é usado para alegar concorrência real.
+- **`test:concurrency`**: aplica as migrations em um serviço PostgreSQL do GitHub Actions e disputa cinco aprovações em cinco conexões independentes; exatamente quatro devem passar.
 - **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
 - **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
 - **`test:workflows`**: falha se uma GitHub Action voltar a usar tag móvel, se o job de build voltar a receber permissão de deploy ou se Dependabot deixar de monitorar npm/Cargo/GitHub Actions.
@@ -81,7 +83,7 @@ Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHu
 
 ## CI
 
-`.github/workflows/build.yml` roda em PRs e pushes: `rust` (fmt, clippy, testes), `web` (testes SQL + E2E + build), `edge` (TURN) e `windows` (launcher); `release` só roda em tags `v*`. `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Para exigir PR e os quatro checks antes de integrar, siga [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md). A regra de proteção precisa ser habilitada nas configurações do GitHub.
+`.github/workflows/build.yml` roda em PRs e pushes: `rust` (fmt, clippy, testes), `web` (testes SQL + E2E + build), `edge` (TURN), `concurrency` (PostgreSQL real) e `windows` (launcher); `release` só roda em tags `v*`. `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Para exigir PR e os quatro checks antes de integrar, siga [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md). A regra de proteção precisa ser habilitada nas configurações do GitHub.
 
 ## Mapa do repositório
 
