@@ -2,6 +2,11 @@ import {database} from './db.mjs';
 import assert from 'node:assert/strict';
 
 const {db,call}=await database();
+async function identity(name) {
+  const uid=crypto.randomUUID();
+  await call(uid,'profile',{name});
+  return uid;
+}
 try {
   const users=Array.from({length:6},()=>crypto.randomUUID());
   const [host,...viewers]=users;
