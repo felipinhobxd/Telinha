@@ -11,7 +11,7 @@ Este documento separa o que já está **implementado e testado localmente** do q
   - `20261222000000_hardening.sql` — códigos de amigo com 16 símbolos sem ambiguidade, busca case-insensitive, quota anti-enumeração para `add`, comentários LGPD na exclusão de conta.
   - `20261223120000_rate_limit_invalid_friend_codes.sql` — mantém a quota de tentativas inválidas de códigos de amizade, sem deixar a exceção do PostgreSQL desfazer o contador.
 - Cliente (`web/`): re-tentativa de sinais com deduplicação, restart ICE adiado durante negociação, reconstrução de conexão pelo anfitrião, qualidade automática por espectador, beacon de saída, exclusão de conta.
-- Testes locais verdes: `npm test` (access + browser/E2E), `cargo test --locked`; clippy e fmt limpos.
+- Testes: `npm test` cobre migrations/RPC via PGlite e E2E simulado; `npm run test:concurrency` roda no CI contra PostgreSQL com cinco conexões independentes. `cargo test --locked`, clippy e fmt também rodam no CI.
 - CI: `build.yml` (fmt/clippy/test, E2E do browser, launcher e release por tag `v*`) e `pages.yml` (deploy do site no GitHub Pages). As Actions externas são fixadas por SHA; Dependabot monitora workflows, npm e Cargo; o job de build do Pages não recebe permissões de deploy.
 - PWA: o Service Worker só troca para a versão nova depois de armazenar HTML, JavaScript e CSS; manifesto/ícones são opcionais e uma instalação incompleta preserva o cache anterior.
 - TURN Edge Function: a configuração Supabase é validada antes do upstream; o corpo HTTP é limitado em bytes durante a leitura; URLs de provedor precisam ser HTTPS; respostas ICE são validadas antes de chegar ao navegador.
@@ -53,7 +53,7 @@ Comportamento implementado na edge function `turn`: JWT validado contra Auth, au
 - **ICE restart trocando de rede** durante a transmissão (Wi-Fi → cabo/hotspot) — o vídeo deve voltar sem criar nova sala.
 - **Áudio estéreo da tela** chegando ao espectador.
 - Queda da API (bloquear rede por ~1 min) com retomada da sinalização.
-- Limite de 4 espectadores com aprovações simultâneas.
+- Limite de 4 espectadores com aprovações simultâneas: o job `concurrency` cobre cinco sessões PostgreSQL independentes; repetir no projeto real após aplicar as migrations.
 - Expulsão corta o vídeo imediatamente; recusa permite nova tentativa.
 
 ## 6. Exclusão de contas (LGPD)
