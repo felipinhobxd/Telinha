@@ -24,14 +24,6 @@ export const normOrigin = (v: string) => {
     return v.replace(/\/+$/, '').toLowerCase();
   }
 };
-const expectedOrigin = normOrigin(origin);
-
-const headers = {
-  'Access-Control-Allow-Origin': expectedOrigin,
-  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store', 'Vary': 'Origin'
-};
-
 // Mensagens padrão por código de erro (msg pt-BR + código estruturado).
 
 const ERRORS: Record<number, { code: string; error: string }> = {
