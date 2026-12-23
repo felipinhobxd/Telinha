@@ -59,7 +59,7 @@ const server=createServer(async(req,res)=>{
       }
       body=await readFile(file);
     }
-    const extension=path.extname(pathname||'/index.html');
+    const extension=path.extname(pathname)||'.html';
     res.writeHead(200,{
       'Content-Type':mime[extension]||'application/octet-stream',
       'Cache-Control':'no-store',
@@ -111,7 +111,8 @@ try {
   page.setDefaultTimeout(15000);
   const pageErrors=[];
   page.on('pageerror',error=>pageErrors.push(error.message));
-  await page.goto(origin,{waitUntil:'domcontentloaded'});
+  const initialResponse=await page.goto(origin,{waitUntil:'domcontentloaded'});
+  assert.equal(initialResponse?.headers()['content-type']?.split(';')[0],'text/html','a raiz do servidor PWA precisa ser servida como HTML, nunca como download');
   await page.waitForFunction(()=>typeof window.__telinha?.applySignals==='function');
   await page.waitForFunction(()=>Boolean(navigator.serviceWorker?.controller));
   await page.waitForFunction(async()=>{
