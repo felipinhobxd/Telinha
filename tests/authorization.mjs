@@ -23,7 +23,7 @@ try {
   const ownerCode=(await call(owner,'contacts')).me.code;
   const friendCode=(await call(friend,'contacts')).me.code;
   assert.match(ownerCode,/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{16}$/,'código deve usar 16 caracteres não ambíguos');
-  await assert.rejects(call(owner,'add',{code:ownerCode}),/Código de amigo inválido/);
+  assert.equal((await call(owner,'add',{code:ownerCode})).error,'Código de amigo inválido.','não pode adicionar o próprio código');
   await call(friend,'add',{code:ownerCode.toLowerCase()});
   await call(owner,'add',{code:friendCode});
   assert.equal((await call(owner,'contacts')).friends.length,1,'amizade reversa não pode duplicar o vínculo');
