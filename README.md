@@ -62,7 +62,7 @@ O que cada camada cobre de verdade:
 
 Nada disto pode ser validado só com os testes locais — o passo a passo completo está em [`docs/OPERACOES.md`](docs/OPERACOES.md) e [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md):
 
-1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das **quatro** migrations, Realtime privado, cron ativo.
+1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das **cinco** migrations, Realtime privado, cron ativo.
 2. **Hospedagem**: GitHub Pages (Settings → Pages → Source: "GitHub Actions") com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` — valores públicos, somente isso no frontend. Alternativas: Netlify, Cloudflare Pages, Vercel (ver [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)).
 3. **TURN**: uma das opções — coturn (secrets `COTURN_SECRET` + `COTURN_HOST`, ver [`deploy/coturn/LEIA-ME.md`](deploy/coturn/LEIA-ME.md)), Metered Open Relay (secret `METERED_TURN_API`, ver seção 4A de [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)), ou Cloudflare (secrets `TURN_KEY_ID`, `TURN_API_TOKEN`), além de `SITE_ORIGIN` na Edge Function `turn`.
 
