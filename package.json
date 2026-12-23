@@ -21,6 +21,7 @@
     "test:authorization": "node tests/authorization.mjs",
     "test:build": "node tests/build.mjs",
     "test:sw": "node tests/sw.mjs",
-    "test:workflows": "node tests/workflows.mjs"
+    "test:workflows": "node tests/workflows.mjs",
+    "test:concurrency": "bash tests/concurrency.sh"
   }
 }
