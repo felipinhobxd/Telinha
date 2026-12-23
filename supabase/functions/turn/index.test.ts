@@ -178,8 +178,8 @@ Deno.test('valida formato ICE, esquemas, credenciais e limites antes de repassar
     [],
     [{urls:'https://not-an-ice-server.example'}],
     [{urls:'turn:relay.example'}],
-    [{urls:'turn:relay.example',username:'user'}],
-    [{urls:'turn:relay.example',username:'user',credential:'secret\\nforged'}],
+    [{urls:'turn:relay.example',username:'user',credential:'secret'+String.fromCharCode(10)+'forged'}],
+    [{urls:'turn:relay.example',username:'user',credential:'secret'+String.fromCharCode(10)+'forged'}],
     [{urls:['stun:ok.example','javascript:alert(1)']}],
     [{urls:'stun:ok.example'.repeat(200)}],
     [{urls:'stun:one.example'}, ...Array.from({length:16},(_,i)=>({urls:'stun:'+i+'.example'}))],
@@ -200,7 +200,7 @@ Deno.test('Metered recusa listas ICE inválidas em vez de repassá-las ao navega
   const invalid=[
     {iceServers:[{urls:'https://evil.example'}]},
     {iceServers:[{urls:'turn:relay.example'}]},
-    {iceServers:[{urls:'turn:relay.example',username:'u',credential:'p\\r\\nforged'}]},
+    {iceServers:[{urls:'turn:relay.example',username:'u',credential:'p'+String.fromCharCode(13,10)+'forged'}]},
   ];
   for(const data of invalid) {
     const fake=mock({provider:async()=>json(data)});

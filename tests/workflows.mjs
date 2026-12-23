@@ -4,8 +4,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
-const build=await readFile(path.join(root,'.github','workflows','build.yml'),'utf8');
-const pages=await readFile(path.join(root,'.github','workflows','pages.yml'),'utf8');
+const build=(await readFile(path.join(root,'.github','workflows','build.yml'),'utf8')).replace(/\r\n/g,'\n');
+const pages=(await readFile(path.join(root,'.github','workflows','pages.yml'),'utf8')).replace(/\r\n/g,'\n');
 const dependabot=await readFile(path.join(root,'.github','dependabot.yml'),'utf8');
 
 for(const [file,content] of [['build.yml',build],['pages.yml',pages]]) {
