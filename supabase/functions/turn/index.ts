@@ -17,12 +17,7 @@
 //   Rejeições de formato da requisição (400/405/413) mantêm o status original e usam
 //   'forbidden' como código genérico — o cliente só precisa diferenciar os cinco casos acima.
 
-const origin = (Deno.env.get('SITE_ORIGIN') ?? '').trim();
-
-// Normaliza origens para comparação: minúsculas e sem barra final.
-// Antes, "https://app.exemplo.com/" (barra final) nunca batia com o header
-// "Origin: https://app.exemplo.com" e toda requisição virava 403.
-const normOrigin = (v: string) => {
+export const normOrigin = (v: string) => {
   try {
     return new URL(v).origin.toLowerCase();
   } catch {
@@ -38,6 +33,7 @@ const headers = {
 };
 
 // Mensagens padrão por código de erro (msg pt-BR + código estruturado).
+
 const ERRORS: Record<number, { code: string; error: string }> = {
   401: { code: 'unauthorized', error: 'Sessão expirada ou inválida. Faça login novamente.' },
   403: { code: 'forbidden', error: 'Acesso negado a esta sala.' },
@@ -50,7 +46,17 @@ const ERRORS: Record<number, { code: string; error: string }> = {
   502: { code: 'upstream', error: 'Provedor TURN indisponível. Tente novamente em instantes.' },
 };
 
-Deno.serve(async req => {
+type Environment = { get(name: string): string | undefined };
+
+export function createHandler(env: Environment, upstreamFetch: typeof fetch = fetch) {
+  const origin = (env.get('SITE_ORIGIN') ?? '').trim();
+  const expectedOrigin = normOrigin(origin);
+  const headers = {
+    'Access-Control-Allow-Origin': expectedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store', 'Vary': 'Origin'
+  };
+  return async (req: Request) => {
   const reply = (status: number, data: unknown = {}) => Response.json(data, { status, headers });
   const fail = (status: number, message?: string) => {
     const def = ERRORS[status] ?? ERRORS[403];
@@ -61,11 +67,11 @@ Deno.serve(async req => {
   if (req.method !== 'POST') return fail(405, 'Método não permitido. Use POST.');
   const authorization = req.headers.get('authorization');
   if (!authorization?.startsWith('Bearer ')) return fail(401);
-  const url = Deno.env.get('SUPABASE_URL')!;
-  const auth = { authorization, apikey: Deno.env.get('SUPABASE_ANON_KEY')!, 'Content-Type': 'application/json' };
+  const url = env.get('SUPABASE_URL')!;
+  const auth = { authorization, apikey: env.get('SUPABASE_ANON_KEY')!, 'Content-Type': 'application/json' };
   try {
     // Revalida a identidade no Auth (defesa em profundidade; verify_jwt=true já filtra na plataforma).
-    const user = await fetch(url + '/auth/v1/user', { headers: auth });
+    const user = await upstreamFetch(url + '/auth/v1/user', { headers: auth });
     const session = await user.json().catch(() => null);
     if (!user.ok || !session?.id) return fail(401);
     const userId = String(session.id);
@@ -83,7 +89,7 @@ Deno.serve(async req => {
       return fail(400, 'Corpo da requisição inválido: "id" (string) é obrigatório.');
     }
     // Valida sala + quota via RPC no banco (mesmas regras de sempre).
-    const check = await fetch(url + '/rest/v1/rpc/telinha_room', {
+    const check = await upstreamFetch(url + '/rest/v1/rpc/telinha_room', {
       method: 'POST', headers: auth, body: JSON.stringify({ op: 'turn', args: { id, generation } })
     });
     const result = await check.json().catch(() => null);
@@ -102,11 +108,11 @@ Deno.serve(async req => {
     }
 
     // ---------- MODO A: coturn self-hosted (precedência; 100% local) ----------
-    const coturnSecret = Deno.env.get('COTURN_SECRET');
+    const coturnSecret = env.get('COTURN_SECRET');
     // COTURN_HOST deve ser host ou IP puro ("turn.exemplo.com", "203.0.113.10" ou
     // "2001:db8::1"). Tolerância a colagem de valor completo: remove scheme, prefixo
     // turn(s):, porta padrão e barra final; IPv6 literal ganha colchetes no URI.
-    const coturnHost = normalizeCoturnHost(Deno.env.get('COTURN_HOST') ?? '');
+    const coturnHost = normalizeCoturnHost(env.get('COTURN_HOST') ?? '');
     if (coturnSecret && coturnHost) {
       // Credencial efêmera de 10 minutos, igual ao ttl do Modo B.
       const exp = Math.floor(Date.now() / 1000) + 600;
@@ -126,11 +132,11 @@ Deno.serve(async req => {
     // ex.: https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=...
     // A resposta já traz os iceServers prontos (array puro ou { iceServers }); a função só
     // revalida usuário/sala/quota (código acima) e repassa — nenhum segredo vai ao frontend.
-    const meteredUrl = (Deno.env.get('METERED_TURN_API') ?? '').trim();
+    const meteredUrl = (env.get('METERED_TURN_API') ?? '').trim();
     if (meteredUrl) {
       let meteredResponse: Response;
       try {
-        meteredResponse = await fetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
+        meteredResponse = await upstreamFetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
       } catch {
         return fail(502, 'Provedor TURN (Metered Open Relay) inacessível. Tente novamente.');
       }
@@ -143,12 +149,12 @@ Deno.serve(async req => {
     }
 
     // ---------- MODO B: Cloudflare Calls TURN (conta gratuita própria) ----------
-    const key = Deno.env.get('TURN_KEY_ID');
-    const token = Deno.env.get('TURN_API_TOKEN');
+    const key = env.get('TURN_KEY_ID');
+    const token = env.get('TURN_API_TOKEN');
     if (!key || !token) return fail(503);
     let response: Response;
     try {
-      response = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(key) + '/credentials/generate-ice-servers', {
+      response = await upstreamFetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(key) + '/credentials/generate-ice-servers', {
         method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ttl: 600 }), signal: AbortSignal.timeout(5000)
       });
@@ -164,9 +170,12 @@ Deno.serve(async req => {
   } catch {
     return fail(502, 'Falha inesperada ao emitir credenciais. Tente novamente.');
   }
-});
+  };
+}
 
-function normalizeCoturnHost(value: string): string {
+if (import.meta.main) Deno.serve(createHandler(Deno.env));
+
+export function normalizeCoturnHost(value: string): string {
   let host = value.trim()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
     .replace(/^turns?:/i, '')
@@ -184,7 +193,7 @@ function normalizeCoturnHost(value: string): string {
 // Credencial TURN (password) = base64(HMAC-SHA1(secret, username)) — formato exigido
 // pelo mecanismo REST API do coturn (use-auth-secret). O SHA-1 aqui é aceitável:
 // é o algoritmo definido pelo próprio coturn e segue seguro dentro de HMAC.
-async function turnCredential(secret: string, username: string): Promise<string> {
+export async function turnCredential(secret: string, username: string): Promise<string> {
   const enc = new TextEncoder();
   try {
     // Caminho principal: WebCrypto (HMAC aceita SHA-1 no Deno/edge runtime).
