@@ -84,7 +84,7 @@ Deno.test('responde preflight CORS sem exigir sessão',async()=>{
 Deno.test('rejeita método não permitido e bearer ausente',async()=>{
   const fake=mock();
   const handler=createHandler(env(),fake.fetcher);
-  equal((await handler(request(undefined,{method:'GET'})).then(r=>r.status),405,'GET');
+  equal((await handler(request(undefined,{method:'GET'}))).status,405,'GET');
   const noAuth=await handler(request(undefined,{authorization:null}));
   equal(noAuth.status,401,'Bearer ausente');
   equal(fake.calls.length,0,'sem auth não pode consultar Supabase');
