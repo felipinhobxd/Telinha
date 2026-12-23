@@ -21,7 +21,7 @@ try {
   assert.deepEqual(grants.rows[0],{api_auth:true,api_anon:false,action_auth:false,quota_auth:false,dispatch_anon:false,add_dispatch_auth:true,add_dispatch_anon:false});
   console.log('OK • privilégios das RPCs: somente a entrada pública autenticada fica exposta');
 
-  const routines=await db.query("select n.nspname,p.proname,p.prosecdef,coalesce(array_to_string(p.proconfig,','),'') as config from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname='telinha' and p.proname in ('dispatch','room_action')) or (n.nspname='public' and p.proname='telinha_room')");
+  const routines=await db.query("select n.nspname,p.proname,p.prosecdef,coalesce(array_to_string(p.proconfig,','),'') as config from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname='telinha' and p.proname in ('dispatch','dispatch_with_add','room_action')) or (n.nspname='public' and p.proname='telinha_room')");
   const routine=(schemaName,name)=>routines.rows.find(row=>row.nspname===schemaName&&row.proname===name);
   for (const name of ['dispatch','dispatch_with_add','room_action']) {
     const fn=routine('telinha',name);
