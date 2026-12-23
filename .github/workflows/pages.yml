@@ -72,6 +72,8 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       contents: read
       pages: write
@@ -82,3 +84,49 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
+  smoke-test:
+    name: Smoke test publicado
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verificar HTML, CSP, PWA e assets publicados
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PAGE_URL" ]]; then
+            echo "::error::O deploy não forneceu a URL pública do Pages."
+            exit 1
+          fi
+          base="${PAGE_URL%/}/"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          fetch_asset() {
+            local path="$1"
+            local output="$2"
+            local code=""
+            for attempt in $(seq 1 18); do
+              code="$(curl --silent --show-error --location --max-time 20 --output "$output" --write-out '%{http_code}' "${base}${path}" 2>/dev/null || true)"
+              if [[ "$code" == "200" && -s "$output" ]]; then
+                return 0
+              fi
+              sleep 10
+            done
+            echo "::error::Asset não respondeu HTTP 200: ${base}${path} (último status: $code)"
+            return 1
+          }
+          fetch_asset "" "$tmp/index.html"
+          grep -q 'Content-Security-Policy' "$tmp/index.html"
+          grep -q "default-src 'self'" "$tmp/index.html"
+          grep -q "object-src 'none'" "$tmp/index.html"
+          grep -q 'src="./app.js"' "$tmp/index.html"
+          grep -q 'href="./style.css"' "$tmp/index.html"
+          for asset in app.js style.css manifest.webmanifest sw.js icon-192.png icon-512.png telinha.ico; do
+            fetch_asset "$asset" "$tmp/${asset//\//_}"
+          done
+          python3 -m json.tool "$tmp/manifest.webmanifest" >/dev/null
+          grep -q 'telinha-shell-' "$tmp/sw.js"
+          echo "OK • GitHub Pages publicado: HTML, CSP, JavaScript, CSS, manifesto, Service Worker e ícones"

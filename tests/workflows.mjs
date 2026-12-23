@@ -24,6 +24,11 @@ assert.match(security,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'s
 assert.match(build,/image: postgres:17\.4/,'o teste concorrente precisa usar PostgreSQL');
 assert.match(build,/run: npm run test:concurrency/,'CI precisa executar o teste de concorrência');
 const concurrencyTest=(await readFile(path.join(root,'tests','concurrency.sh'),'utf8')).replace(/\r\n/g,'\n');
+assert.match(concurrencyTest,/GATE_CLASS=728194/,'a barreira PostgreSQL precisa usar chave de sincronização fixa');
+assert.match(concurrencyTest,/GATE_OBJECT=20261223/,'a barreira PostgreSQL precisa usar chave de sincronização fixa');
+assert.match(concurrencyTest,/pg_advisory_lock\(%s,%s\)/,'uma conexão controladora deve manter o lock exclusivo até as sessões estarem prontas');
+assert.match(concurrencyTest,/pg_advisory_xact_lock_shared\(\$GATE_CLASS,\$GATE_OBJECT\)/,'cinco transações reais devem esperar pela mesma barreira');
+assert.match(concurrencyTest,/NOT granted/,'teste precisa aguardar as cinco conexões estarem prontas antes de liberar a disputa');
 assert.match(concurrencyTest,/INVALIDO-/,'PostgreSQL real precisa testar códigos de amizade inválidos');
 assert.match(concurrencyTest,/11ª tentativa inválida/,'PostgreSQL real precisa bloquear a 11ª tentativa inválida');
 assert.match(concurrencyTest,/Limite atingido\. Tente em um minuto\./,'teste real precisa confirmar que a quota foi persistida');
@@ -57,4 +62,11 @@ for(const [file,content] of [['build.yml',build],['pages.yml',pages],['security.
   assert.doesNotMatch(content,/cache: npm|Swatinem\/rust-cache/,file+' não deve habilitar cache gravável em PR');
 }
 assert.match(protection,/dependency-audit[\s\S]*codeql-js[\s\S]*codeql-rust/,'proteção da main precisa incluir os novos checks');
+assert.match(security,/^  schedule:\n    - cron: '17 6 \* \* 1'/m,'auditorias de segurança precisam rodar semanalmente');
+assert.match(pages,/^    outputs:\n      page_url: \$\{\{ steps\.deployment\.outputs\.page_url \}\}/m,'deploy precisa exportar URL para o smoke test');
+assert.match(pages,/^  smoke-test:\n/m,'Pages precisa validar o site depois do deploy');
+assert.match(pages,/^    needs: deploy$/m,'smoke test precisa aguardar o deploy');
+for(const asset of ['app.js','style.css','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','telinha.ico']) assert.ok(pages.includes(asset),'smoke test não verifica '+asset);
+const packageJson=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
+assert.ok(packageJson.scripts.test.includes('node tests/pwa.mjs'),'npm test precisa executar o teste PWA no navegador real');
 console.log('OK • actions fixadas por SHA, CI de segurança, permissões mínimas e Dependabot ativo');

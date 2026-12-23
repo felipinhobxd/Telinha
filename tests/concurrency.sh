@@ -98,19 +98,75 @@ for n in 1 2 3 4 5; do
   generations+=("$(jq -er '.generation' <<<"$join_json")")
 done
 
-# Cada psql abre uma conexão PostgreSQL independente. As cinco transações
-# competem pelo mesmo FOR UPDATE da sala, como fariam cinco clientes reais.
+# Um advisory lock exclusivo funciona como barreira real:
+# todas as cinco sessões PostgreSQL precisam estar conectadas e esperando pelo
+# mesmo lock compartilhado antes de liberar a disputa pela linha da sala.
+readonly GATE_CLASS=728194
+readonly GATE_OBJECT=20261223
+coproc GATE_PSQL { psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1; }
+GATE_PID="$GATE_PSQL_PID"
+GATE_IN="${GATE_PSQL[1]}"
+GATE_OUT="${GATE_PSQL[0]}"
+printf "DO \$\$ BEGIN PERFORM pg_advisory_lock(%s,%s); END \$\$;\nSELECT 'LOCKED';\n" "$GATE_CLASS" "$GATE_OBJECT" >&"$GATE_IN"
+IFS= read -r gate_ready <&"$GATE_OUT"
+[[ "$gate_ready" == "LOCKED" ]] || { echo "Não foi possível preparar a barreira PostgreSQL"; exit 1; }
+
+declare -a worker_pids=()
 for i in "${!generations[@]}"; do
   (
-    if call_rpc "$host" approve "{\"id\":\"$room_id\",\"generation\":\"${generations[$i]}\"}" \
-      >"$TMP/out-$i" 2>"$TMP/err-$i"; then
+    args="$(jq -cn --arg id "$room_id" --arg generation "${generations[$i]}" '{id:$id,generation:$generation}')"
+    if psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
+      >"$TMP/out-$i" 2>"$TMP/err-$i" <<SQL
+BEGIN;
+SET LOCAL lock_timeout = '30s';
+SELECT pg_advisory_xact_lock_shared($GATE_CLASS,$GATE_OBJECT);
+SET LOCAL ROLE authenticated;
+SELECT set_config('test.uid','$host',true);
+SELECT public.telinha_room('approve','${args}'::jsonb);
+COMMIT;
+SQL
+    then
       printf 'success\n' >"$TMP/status-$i"
     else
       printf 'failure\n' >"$TMP/status-$i"
     fi
   ) &
+  worker_pids+=("$!")
 done
-wait || true
+
+# Aguarda as cinco conexões aparecerem bloqueadas no advisory lock. Isso evita
+# que uma execução rápida por acaso valide apenas operações sequenciais.
+waiting=0
+for _ in $(seq 1 200); do
+  waiting="$(psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "
+    SELECT count(*) FROM pg_locks
+    WHERE locktype='advisory'
+      AND classid=$GATE_CLASS::oid
+      AND objid=$GATE_OBJECT::oid
+      AND objsubid=2
+      AND NOT granted
+  ")"
+  [[ "$waiting" -eq 5 ]] && break
+  sleep 0.05
+done
+if [[ "$waiting" -ne 5 ]]; then
+  echo "Barreira incompleta: esperava 5 sessões aguardando, encontrei $waiting"
+  printf "SELECT pg_advisory_unlock(%s,%s);\n\\q\n" "$GATE_CLASS" "$GATE_OBJECT" >&"$GATE_IN"
+  wait "$GATE_PID" || true
+  GATE_PID=""
+  exit 1
+fi
+
+# Libera simultaneamente os cinco locks compartilhados: as transações já estão
+# abertas em conexões independentes e disputam o FOR UPDATE da mesma sala.
+printf "SELECT pg_advisory_unlock(%s,%s);\n\\q\n" "$GATE_CLASS" "$GATE_OBJECT" >&"$GATE_IN"
+IFS= read -r gate_released <&"$GATE_OUT" || true
+wait "$GATE_PID" || true
+GATE_PID=""
+
+for pid in "${worker_pids[@]}"; do
+  wait "$pid" || true
+done
 
 successes=0
 failures=0
