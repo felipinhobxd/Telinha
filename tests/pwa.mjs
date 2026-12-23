@@ -37,8 +37,12 @@ const server=createServer(async(req,res)=>{
   }
   if(pathname==='/app.js'&&failAppJs) {
     failedAppRequests++;
-    res.writeHead(404,{'Cache-Control':'no-store'});
-    res.end('simulated failed update');
+    // Deixa os outros assets essenciais terminarem antes da falha que aborta a instalação.
+    setTimeout(()=>{
+      if(res.destroyed||res.writableEnded) return;
+      res.writeHead(404,{'Cache-Control':'no-store'});
+      res.end('simulated failed update');
+    },250);
     return;
   }
   try {
