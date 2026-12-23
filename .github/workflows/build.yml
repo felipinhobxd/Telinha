@@ -45,7 +45,7 @@ jobs:
   windows:
     # Compile the Windows launcher on PRs too; releases still happen only for v* tags.
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    needs: [rust, web]
+    needs: [rust, web, edge]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
