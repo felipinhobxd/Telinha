@@ -24,6 +24,9 @@ assert.match(security,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'s
 assert.match(build,/image: postgres:17\.4/,'o teste concorrente precisa usar PostgreSQL');
 assert.match(build,/run: npm run test:concurrency/,'CI precisa executar o teste de concorrência');
 const concurrencyTest=(await readFile(path.join(root,'tests','concurrency.sh'),'utf8')).replace(/\r\n/g,'\n');
+assert.match(concurrencyTest,/pg_advisory_lock\\(728194,20261223\\)/,'teste concorrente precisa sincronizar a liberação das sessões');
+assert.match(concurrencyTest,/pg_advisory_xact_lock_shared\\(\$GATE_CLASS,\$GATE_OBJECT\\)/,'cinco transações reais devem esperar pela mesma barreira');
+assert.match(concurrencyTest,/NOT granted/,'teste precisa aguardar as cinco conexões estarem prontas antes de liberar a disputa');
 assert.match(concurrencyTest,/INVALIDO-/,'PostgreSQL real precisa testar códigos de amizade inválidos');
 assert.match(concurrencyTest,/11ª tentativa inválida/,'PostgreSQL real precisa bloquear a 11ª tentativa inválida');
 assert.match(concurrencyTest,/Limite atingido\. Tente em um minuto\./,'teste real precisa confirmar que a quota foi persistida');
