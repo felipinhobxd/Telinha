@@ -23,7 +23,7 @@ try {
   const ownerCode=(await call(owner,'contacts')).me.code;
   const friendCode=(await call(friend,'contacts')).me.code;
   assert.match(ownerCode,/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{16}$/,'código deve usar 16 caracteres não ambíguos');
-  await assert.rejects(call(owner,'add',{code:ownerCode}),/Código de amigo inválido/);
+  assert.equal((await call(owner,'add',{code:ownerCode})).error,'Código de amigo inválido.','não pode adicionar o próprio código');
   await call(friend,'add',{code:ownerCode.toLowerCase()});
   await call(owner,'add',{code:friendCode});
   assert.equal((await call(owner,'contacts')).friends.length,1,'amizade reversa não pode duplicar o vínculo');
@@ -92,12 +92,19 @@ try {
   for(let i=0;i<12;i++) await call(joinLimited,'join',joinRoom);
   await assert.rejects(call(joinLimited,'join',joinRoom),/Limite/);
 
+  const guessOwner=await identity('Tentativas inválidas');
+  for(let i=0;i<10;i++) {
+    const result=await call(guessOwner,'add',{code:'INVALIDO'+i});
+    assert.equal(result.error,'Código de amigo inválido.','a resposta de código inválido deve preservar a quota');
+  }
+  await assert.rejects(call(guessOwner,'add',{code:'OUTROCODIGO'}),/Limite/);
+
   const inviteOwner=await identity('Convites');
   const inviteTarget=await identity('Alvo');
   const inviteCode=(await call(inviteTarget,'contacts')).me.code;
   for(let i=0;i<10;i++) await call(inviteOwner,'add',{code:inviteCode});
   await assert.rejects(call(inviteOwner,'add',{code:inviteCode}),/Limite/);
-  console.log('OK • limites exatos de perfil, criação de salas, entradas e convites');
+  console.log('OK • limites exatos de perfil, salas, entradas e tentativas válidas/inválidas de amizade');
 } finally {
   await db.close();
 }

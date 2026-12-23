@@ -65,6 +65,9 @@ export async function login(wake) {
 export async function call(op, args = {}) {
   const {data, error} = await db.rpc('telinha_room', {op, args});
   if (error) throw Error(error.message);
+  // Algumas validações precisam devolver erro como dado para que a quota da tentativa
+  // seja confirmada no PostgreSQL, em vez de ser revertida junto com uma exceção.
+  if (data?.error) throw Error(data.error);
   if (data.ended) {
     const reason = {denied:'Entrada recusada.', kicked:'Você foi removido da sala.'};
     throw Object.assign(Error(reason[data.status] || 'Sala encerrada ou expirada.'), {status:404, removed:!!data.status});

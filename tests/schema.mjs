@@ -17,13 +17,13 @@ try {
   assert.equal(schemaAccess.rows[0].authenticated,true);
   assert.equal(schemaAccess.rows[0].anonymous,false);
 
-  const grants=await db.query("select has_function_privilege('authenticated','public.telinha_room(text,jsonb)','EXECUTE') as api_auth,has_function_privilege('anon','public.telinha_room(text,jsonb)','EXECUTE') as api_anon,has_function_privilege('authenticated','telinha.room_action(text,jsonb)','EXECUTE') as action_auth,has_function_privilege('authenticated','telinha.quota(uuid,text,integer)','EXECUTE') as quota_auth,has_function_privilege('anon','telinha.dispatch(text,jsonb)','EXECUTE') as dispatch_anon");
-  assert.deepEqual(grants.rows[0],{api_auth:true,api_anon:false,action_auth:false,quota_auth:false,dispatch_anon:false});
+  const grants=await db.query("select has_function_privilege('authenticated','public.telinha_room(text,jsonb)','EXECUTE') as api_auth,has_function_privilege('anon','public.telinha_room(text,jsonb)','EXECUTE') as api_anon,has_function_privilege('authenticated','telinha.room_action(text,jsonb)','EXECUTE') as action_auth,has_function_privilege('authenticated','telinha.quota(uuid,text,integer)','EXECUTE') as quota_auth,has_function_privilege('anon','telinha.dispatch(text,jsonb)','EXECUTE') as dispatch_anon,has_function_privilege('authenticated','telinha.dispatch_with_add(text,jsonb)','EXECUTE') as add_dispatch_auth,has_function_privilege('anon','telinha.dispatch_with_add(text,jsonb)','EXECUTE') as add_dispatch_anon");
+  assert.deepEqual(grants.rows[0],{api_auth:true,api_anon:false,action_auth:false,quota_auth:false,dispatch_anon:false,add_dispatch_auth:true,add_dispatch_anon:false});
   console.log('OK • privilégios das RPCs: somente a entrada pública autenticada fica exposta');
 
-  const routines=await db.query("select n.nspname,p.proname,p.prosecdef,coalesce(array_to_string(p.proconfig,','),'') as config from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname='telinha' and p.proname in ('dispatch','room_action')) or (n.nspname='public' and p.proname='telinha_room')");
+  const routines=await db.query("select n.nspname,p.proname,p.prosecdef,coalesce(array_to_string(p.proconfig,','),'') as config from pg_proc p join pg_namespace n on n.oid=p.pronamespace where (n.nspname='telinha' and p.proname in ('dispatch','dispatch_with_add','room_action')) or (n.nspname='public' and p.proname='telinha_room')");
   const routine=(schemaName,name)=>routines.rows.find(row=>row.nspname===schemaName&&row.proname===name);
-  for (const name of ['dispatch','room_action']) {
+  for (const name of ['dispatch','dispatch_with_add','room_action']) {
     const fn=routine('telinha',name);
     assert.ok(fn,'função ausente: '+name);
     assert.equal(fn.prosecdef,true,name+' precisa ser SECURITY DEFINER');

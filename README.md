@@ -40,7 +40,8 @@ npm run build   # gera dist/
 ## Testes
 
 ```powershell
-npm run test:db        # autorização, ACK de sinalização, moderação, quotas (PGlite)
+npm run test:db        # autorização, ACK, moderação e quotas (PGlite)
+npm run test:concurrency # concorrência de espectadores e quota de códigos inválidos em PostgreSQL real (requer DATABASE_URL e psql)
 npm run test:browser   # E2E: 4 vídeos, quedas, sinalização, recarga e expulsão (Playwright/Edge)
 npm run test:sw        # Service Worker: instalação, assets essenciais, cache parcial e rollback
 npm run test:workflows # actions imutáveis, permissões mínimas e atualização de dependências
@@ -52,17 +53,18 @@ cargo fmt --check
 
 O que cada camada cobre de verdade:
 
-- **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/ RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta.
+- **`test:db`**: executa as migrations em PGlite e valida RLS/RPC — isolamento entre usuários, limite sequencial de espectadores, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta e rate limit de tentativas de códigos inválidos. PGlite é single-connection; por isso não é usado para alegar concorrência real.
+- **`test:concurrency`**: aplica as migrations em PostgreSQL real; disputa cinco aprovações em conexões independentes (quatro passam) e confirma que dez códigos inválidos consomem a quota e a 11ª tentativa é bloqueada.
 - **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
 - **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
-- **`test:workflows`**: falha se uma GitHub Action voltar a usar tag móvel, se o job de build voltar a receber permissão de deploy ou se Dependabot deixar de monitorar npm/Cargo/GitHub Actions.
+- **`test:workflows`**: verifica SHAs imutáveis em todos os workflows, permissões mínimas, checks de segurança, CodeQL e auditoria de dependências e configuração do Dependabot.
 - **`cargo test`**: compactação por ACK do servidor legado, limites por IP, ciclo completo sala → entrada → saída.
 
 ## Configuração externa (exige o dono da infraestrutura)
 
 Nada disto pode ser validado só com os testes locais — o passo a passo completo está em [`docs/OPERACOES.md`](docs/OPERACOES.md) e [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md):
 
-1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das **quatro** migrations, Realtime privado, cron ativo.
+1. **Supabase**: projeto de teste, login anônimo, `supabase db push` das **cinco** migrations, Realtime privado, cron ativo.
 2. **Hospedagem**: GitHub Pages (Settings → Pages → Source: "GitHub Actions") com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` — valores públicos, somente isso no frontend. Alternativas: Netlify, Cloudflare Pages, Vercel (ver [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)).
 3. **TURN**: uma das opções — coturn (secrets `COTURN_SECRET` + `COTURN_HOST`, ver [`deploy/coturn/LEIA-ME.md`](deploy/coturn/LEIA-ME.md)), Metered Open Relay (secret `METERED_TURN_API`, ver seção 4A de [`DEPLOY-GRATIS.md`](DEPLOY-GRATIS.md)), ou Cloudflare (secrets `TURN_KEY_ID`, `TURN_API_TOKEN`), além de `SITE_ORIGIN` na Edge Function `turn`.
 
@@ -81,14 +83,14 @@ Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHu
 
 ## CI
 
-`.github/workflows/build.yml` roda em PRs e pushes: `rust` (fmt, clippy, testes), `web` (testes SQL + E2E + build), `windows` (launcher) e `release` (só em tags `v*`). `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Releases são criados apenas por tag — nunca automaticamente em push comum.
+`.github/workflows/build.yml` roda em PRs e pushes: `rust`, `web`, `edge`, `concurrency` e `windows`; `release` só roda em tags `v*`. `.github/workflows/security.yml` adiciona `workflow-security` (zizmor), `gitleaks`, `dependency-audit`, `codeql-js` e `codeql-rust`. `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Para exigir PR e os dez checks antes de integrar, siga [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md). A regra de proteção precisa ser habilitada nas configurações do GitHub.
 
 ## Mapa do repositório
 
 ```
 web/            # interface (app.js, cloud.js, style.css, sw.js, manifest)
 supabase/
-  migrations/   # 4 migrations: núcleo, amizades, ACK de sinalização, hardening
+  migrations/   # 5 migrations: núcleo, amizades, ACK de sinalização, hardening e correção do rate limit de convites
   functions/turn/  # Edge Function: credenciais TURN temporárias
 tests/          # db.mjs (harness PGlite), access.mjs, browser.mjs
 src/            # servidor legado Rust (main.rs, desktop.rs)
