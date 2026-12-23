@@ -21,13 +21,16 @@ não depende de cartão de crédito nem de serviços pagos:
 
 Funciona em **qualquer máquina Linux com Docker** que tenha IP público/IPv6 ou permita
 redirecionamento de portas — um PC seu, de um amigo, ou um VPS. Este guia usa como exemplo
-o **Oracle Cloud "Always Free"**: até **4 OCPU ARM + 24 GB RAM + 200 GB**, para sempre, R$0
+o **Oracle Cloud "Always Free"**: até **2 OCPU ARM + 12 GB de RAM** e 200 GB de
+armazenamento em bloco elegível, para sempre, na região home da conta. Consulte os
+[limites oficiais do Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm),
+pois a disponibilidade de capacidade varia por região.
 (⚠️ o cadastro Oracle costuma pedir cartão para verificação de identidade — sem ele, use
 uma máquina própria). Escolha Ubuntu 22.04/24.04 (aarch64). A imagem oficial
 `coturn/coturn` tem build **arm64**.
-  - ⚠️ A Oracle pode **reciclar instâncias Always Free ociosas** (baixo uso de CPU/memória
-    por ~7 dias). Para um uso leve e intermitente de TURN, normalmente não há problema,
-    mas é um risco conhecido do free tier.
+  - ⚠️ A Oracle pode **recuperar instâncias Always Free ociosas**. A regra oficial considera
+    CPU no percentil 95, uso de rede e, nas formas A1, memória, todos abaixo de 20% durante
+    um período de 7 dias. Consulte os [critérios de recuperação](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm#Idle_Compute_Instances).
 - Ou qualquer VPS gratuito/barato com **IP público** (não pode estar atrás de CGNAT).
 
 ## 2. Suba o coturn

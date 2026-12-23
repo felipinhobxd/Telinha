@@ -33,9 +33,19 @@ jobs:
           SUPABASE_URL: https://projeto-teste.supabase.co
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_verificacao
         run: node build.mjs
+  edge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Testar Edge Function TURN sem credenciais externas
+        run: deno test supabase/functions/turn/index.test.ts
   windows:
-    if: github.event_name == 'push'
-    needs: [rust, web]
+    # Compile the Windows launcher on PRs too; releases still happen only for v* tags.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    needs: [rust, web, edge]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

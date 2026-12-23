@@ -17,27 +17,15 @@
 //   Rejeições de formato da requisição (400/405/413) mantêm o status original e usam
 //   'forbidden' como código genérico — o cliente só precisa diferenciar os cinco casos acima.
 
-const origin = (Deno.env.get('SITE_ORIGIN') ?? '').trim();
-
-// Normaliza origens para comparação: minúsculas e sem barra final.
-// Antes, "https://app.exemplo.com/" (barra final) nunca batia com o header
-// "Origin: https://app.exemplo.com" e toda requisição virava 403.
-const normOrigin = (v: string) => {
+export const normOrigin = (v: string) => {
   try {
     return new URL(v).origin.toLowerCase();
   } catch {
     return v.replace(/\/+$/, '').toLowerCase();
   }
 };
-const expectedOrigin = normOrigin(origin);
-
-const headers = {
-  'Access-Control-Allow-Origin': expectedOrigin,
-  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store', 'Vary': 'Origin'
-};
-
 // Mensagens padrão por código de erro (msg pt-BR + código estruturado).
+
 const ERRORS: Record<number, { code: string; error: string }> = {
   401: { code: 'unauthorized', error: 'Sessão expirada ou inválida. Faça login novamente.' },
   403: { code: 'forbidden', error: 'Acesso negado a esta sala.' },
@@ -50,123 +38,136 @@ const ERRORS: Record<number, { code: string; error: string }> = {
   502: { code: 'upstream', error: 'Provedor TURN indisponível. Tente novamente em instantes.' },
 };
 
-Deno.serve(async req => {
-  const reply = (status: number, data: unknown = {}) => Response.json(data, { status, headers });
-  const fail = (status: number, message?: string) => {
-    const def = ERRORS[status] ?? ERRORS[403];
-    return reply(status, { error: message ?? def.error, code: def.code });
+type Environment = { get(name: string): string | undefined };
+
+export function createHandler(env: Environment, upstreamFetch: typeof fetch = fetch) {
+  const origin = (env.get('SITE_ORIGIN') ?? '').trim();
+  const expectedOrigin = normOrigin(origin);
+  const headers = {
+    'Access-Control-Allow-Origin': expectedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store', 'Vary': 'Origin'
   };
-  if (!expectedOrigin || normOrigin(req.headers.get('origin') ?? '') !== expectedOrigin) return fail(403, 'Origem não permitida.');
-  if (req.method === 'OPTIONS') return reply(200);
-  if (req.method !== 'POST') return fail(405, 'Método não permitido. Use POST.');
-  const authorization = req.headers.get('authorization');
-  if (!authorization?.startsWith('Bearer ')) return fail(401);
-  const url = Deno.env.get('SUPABASE_URL')!;
-  const auth = { authorization, apikey: Deno.env.get('SUPABASE_ANON_KEY')!, 'Content-Type': 'application/json' };
-  try {
-    // Revalida a identidade no Auth (defesa em profundidade; verify_jwt=true já filtra na plataforma).
-    const user = await fetch(url + '/auth/v1/user', { headers: auth });
-    const session = await user.json().catch(() => null);
-    if (!user.ok || !session?.id) return fail(401);
-    const userId = String(session.id);
-    const text = await req.text();
-    if (text.length > 256) return fail(413, 'Corpo da requisição muito grande.');
-    let body: unknown;
+  return async (req: Request) => {
+    const reply = (status: number, data: unknown = {}) => Response.json(data, { status, headers });
+    const fail = (status: number, message?: string) => {
+      const def = ERRORS[status] ?? ERRORS[403];
+      return reply(status, { error: message ?? def.error, code: def.code });
+    };
+    if (!expectedOrigin || normOrigin(req.headers.get('origin') ?? '') !== expectedOrigin) return fail(403, 'Origem não permitida.');
+    if (req.method === 'OPTIONS') return reply(200);
+    if (req.method !== 'POST') return fail(405, 'Método não permitido. Use POST.');
+    const authorization = req.headers.get('authorization');
+    if (!authorization?.startsWith('Bearer ')) return fail(401);
+    const url = env.get('SUPABASE_URL')!;
+    const auth = { authorization, apikey: env.get('SUPABASE_ANON_KEY')!, 'Content-Type': 'application/json' };
     try {
-      body = JSON.parse(text);
-    } catch {
-      return fail(400, 'Corpo da requisição inválido: JSON esperado.');
-    }
-    if (!body || typeof body !== 'object') return fail(400, 'Corpo da requisição inválido: objeto JSON esperado.');
-    const { id, generation } = body as { id?: unknown; generation?: unknown };
-    if (typeof id !== 'string' || (generation !== undefined && typeof generation !== 'string')) {
-      return fail(400, 'Corpo da requisição inválido: "id" (string) é obrigatório.');
-    }
-    // Valida sala + quota via RPC no banco (mesmas regras de sempre).
-    const check = await fetch(url + '/rest/v1/rpc/telinha_room', {
-      method: 'POST', headers: auth, body: JSON.stringify({ op: 'turn', args: { id, generation } })
-    });
-    const result = await check.json().catch(() => null);
-    if (!check.ok) {
-      // Compat: exceção do RPC (PostgREST) pode carregar "Limite..." na message — mantém 429.
-      // Demais falhas do banco são tratadas como dependência remota (502/upstream).
-      if (typeof result?.message === 'string' && result.message.startsWith('Limite')) return fail(429, result.message);
-      return fail(502, 'Falha ao validar a sala no banco de dados.');
-    }
-    if (!result?.allowed) {
-      // Compatibilidade: o RPC legado sinaliza limite via message começando com "Limite";
-      // RPCs novos podem trazer campo estruturado (rate_limited=true ou code='rate_limited').
-      const limited = result?.rate_limited === true || result?.code === 'rate_limited' ||
-        (typeof result?.message === 'string' && result.message.startsWith('Limite'));
-      return fail(limited ? 429 : 403, typeof result?.message === 'string' && result.message ? result.message : undefined);
-    }
-
-    // ---------- MODO A: coturn self-hosted (precedência; 100% local) ----------
-    const coturnSecret = Deno.env.get('COTURN_SECRET');
-    // COTURN_HOST deve ser host ou IP puro ("turn.exemplo.com", "203.0.113.10" ou
-    // "2001:db8::1"). Tolerância a colagem de valor completo: remove scheme, prefixo
-    // turn(s):, porta padrão e barra final; IPv6 literal ganha colchetes no URI.
-    const coturnHost = normalizeCoturnHost(Deno.env.get('COTURN_HOST') ?? '');
-    if (coturnSecret && coturnHost) {
-      // Credencial efêmera de 10 minutos, igual ao ttl do Modo B.
-      const exp = Math.floor(Date.now() / 1000) + 600;
-      const username = `${exp}:${userId}`;
-      const credential = await turnCredential(coturnSecret, username);
-      return reply(200, {
-        iceServers: [{
-          urls: [`turn:${coturnHost}:3478`, `turns:${coturnHost}:5349`],
-          username,
-          credential,
-        }],
-      });
-    }
-
-    // ---------- MODO M: Metered Open Relay (TURN público grátis, 20 GB/mês) ----------
-    // METERED_TURN_API = URL completa copiada do dashboard Metered (Open Relay → REST API),
-    // ex.: https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=...
-    // A resposta já traz os iceServers prontos (array puro ou { iceServers }); a função só
-    // revalida usuário/sala/quota (código acima) e repassa — nenhum segredo vai ao frontend.
-    const meteredUrl = (Deno.env.get('METERED_TURN_API') ?? '').trim();
-    if (meteredUrl) {
-      let meteredResponse: Response;
+      // Revalida a identidade no Auth (defesa em profundidade; verify_jwt=true já filtra na plataforma).
+      const user = await upstreamFetch(url + '/auth/v1/user', { headers: auth });
+      const session = await user.json().catch(() => null);
+      if (!user.ok || !session?.id) return fail(401);
+      const userId = String(session.id);
+      const text = await req.text();
+      if (text.length > 256) return fail(413, 'Corpo da requisição muito grande.');
+      let body: unknown;
       try {
-        meteredResponse = await fetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
+        body = JSON.parse(text);
       } catch {
-        return fail(502, 'Provedor TURN (Metered Open Relay) inacessível. Tente novamente.');
+        return fail(400, 'Corpo da requisição inválido: JSON esperado.');
       }
-      if (meteredResponse.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
-      if (!meteredResponse.ok) return fail(502, 'Provedor TURN (Metered) retornou erro ' + meteredResponse.status + '.');
-      const meteredData = await meteredResponse.json().catch(() => null);
-      const list = Array.isArray(meteredData) ? meteredData : meteredData?.iceServers;
-      if (!Array.isArray(list) || list.length === 0) return fail(502, 'Resposta inválida do provedor TURN (Metered).');
-      return reply(200, { iceServers: list });
-    }
-
-    // ---------- MODO B: Cloudflare Calls TURN (conta gratuita própria) ----------
-    const key = Deno.env.get('TURN_KEY_ID');
-    const token = Deno.env.get('TURN_API_TOKEN');
-    if (!key || !token) return fail(503);
-    let response: Response;
-    try {
-      response = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(key) + '/credentials/generate-ice-servers', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttl: 600 }), signal: AbortSignal.timeout(5000)
+      if (!body || typeof body !== 'object') return fail(400, 'Corpo da requisição inválido: objeto JSON esperado.');
+      const { id, generation } = body as { id?: unknown; generation?: unknown };
+      if (typeof id !== 'string' || (generation !== undefined && typeof generation !== 'string')) {
+        return fail(400, 'Corpo da requisição inválido: "id" (string) é obrigatório.');
+      }
+      // Valida sala + quota via RPC no banco (mesmas regras de sempre).
+      const check = await upstreamFetch(url + '/rest/v1/rpc/telinha_room', {
+        method: 'POST', headers: auth, body: JSON.stringify({ op: 'turn', args: { id, generation } })
       });
-    } catch {
-      return fail(502, 'Provedor TURN (Cloudflare) inacessível. Tente novamente.');
-    }
-    // 429 do Cloudflare significa limite de credenciais; o cliente trata como indisponibilidade temporária.
-    if (response.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
-    if (!response.ok) return fail(502, 'Provedor TURN (Cloudflare) retornou erro ' + response.status + '.');
-    const data = await response.json().catch(() => null);
-    if (!data || !Array.isArray(data.iceServers)) return fail(502, 'Resposta inválida do provedor TURN (Cloudflare).');
-    return reply(200, { iceServers: data.iceServers });
-  } catch {
-    return fail(502, 'Falha inesperada ao emitir credenciais. Tente novamente.');
-  }
-});
+      const result = await check.json().catch(() => null);
+      if (!check.ok) {
+        // Compat: exceção do RPC (PostgREST) pode carregar "Limite..." na message — mantém 429.
+        // Demais falhas do banco são tratadas como dependência remota (502/upstream).
+        if (typeof result?.message === 'string' && result.message.startsWith('Limite')) return fail(429, result.message);
+        return fail(502, 'Falha ao validar a sala no banco de dados.');
+      }
+      if (!result?.allowed) {
+        // Compatibilidade: o RPC legado sinaliza limite via message começando com "Limite";
+        // RPCs novos podem trazer campo estruturado (rate_limited=true ou code='rate_limited').
+        const limited = result?.rate_limited === true || result?.code === 'rate_limited' ||
+          (typeof result?.message === 'string' && result.message.startsWith('Limite'));
+        return fail(limited ? 429 : 403, typeof result?.message === 'string' && result.message ? result.message : undefined);
+      }
 
-function normalizeCoturnHost(value: string): string {
+      // ---------- MODO A: coturn self-hosted (precedência; 100% local) ----------
+      const coturnSecret = env.get('COTURN_SECRET');
+      // COTURN_HOST deve ser host ou IP puro ("turn.exemplo.com", "203.0.113.10" ou
+      // "2001:db8::1"). Tolerância a colagem de valor completo: remove scheme, prefixo
+      // turn(s):, porta padrão e barra final; IPv6 literal ganha colchetes no URI.
+      const coturnHost = normalizeCoturnHost(env.get('COTURN_HOST') ?? '');
+      if (coturnSecret && coturnHost) {
+        // Credencial efêmera de 10 minutos, igual ao ttl do Modo B.
+        const exp = Math.floor(Date.now() / 1000) + 600;
+        const username = `${exp}:${userId}`;
+        const credential = await turnCredential(coturnSecret, username);
+        return reply(200, {
+          iceServers: [{
+            urls: [`turn:${coturnHost}:3478`, `turns:${coturnHost}:5349`],
+            username,
+            credential,
+          }],
+        });
+      }
+
+      // ---------- MODO M: Metered Open Relay (TURN público grátis, 20 GB/mês) ----------
+      // METERED_TURN_API = URL completa copiada do dashboard Metered (Open Relay → REST API),
+      // ex.: https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=...
+      // A resposta já traz os iceServers prontos (array puro ou { iceServers }); a função só
+      // revalida usuário/sala/quota (código acima) e repassa — nenhum segredo vai ao frontend.
+      const meteredUrl = (env.get('METERED_TURN_API') ?? '').trim();
+      if (meteredUrl) {
+        let meteredResponse: Response;
+        try {
+          meteredResponse = await upstreamFetch(meteredUrl, { signal: AbortSignal.timeout(5000) });
+        } catch {
+          return fail(502, 'Provedor TURN (Metered Open Relay) inacessível. Tente novamente.');
+        }
+        if (meteredResponse.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
+        if (!meteredResponse.ok) return fail(502, 'Provedor TURN (Metered) retornou erro ' + meteredResponse.status + '.');
+        const meteredData = await meteredResponse.json().catch(() => null);
+        const list = Array.isArray(meteredData) ? meteredData : meteredData?.iceServers;
+        if (!Array.isArray(list) || list.length === 0) return fail(502, 'Resposta inválida do provedor TURN (Metered).');
+        return reply(200, { iceServers: list });
+      }
+
+      // ---------- MODO B: Cloudflare Calls TURN (conta gratuita própria) ----------
+      const key = env.get('TURN_KEY_ID');
+      const token = env.get('TURN_API_TOKEN');
+      if (!key || !token) return fail(503);
+      let response: Response;
+      try {
+        response = await upstreamFetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(key) + '/credentials/generate-ice-servers', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ttl: 600 }), signal: AbortSignal.timeout(5000)
+        });
+      } catch {
+        return fail(502, 'Provedor TURN (Cloudflare) inacessível. Tente novamente.');
+      }
+      // 429 do Cloudflare significa limite de credenciais; o cliente trata como indisponibilidade temporária.
+      if (response.status === 429) return fail(429, 'Limite de credenciais do provedor TURN atingido. Tente novamente em instantes.');
+      if (!response.ok) return fail(502, 'Provedor TURN (Cloudflare) retornou erro ' + response.status + '.');
+      const data = await response.json().catch(() => null);
+      if (!data || !Array.isArray(data.iceServers)) return fail(502, 'Resposta inválida do provedor TURN (Cloudflare).');
+      return reply(200, { iceServers: data.iceServers });
+    } catch {
+      return fail(502, 'Falha inesperada ao emitir credenciais. Tente novamente.');
+    }
+    };
+}
+
+if (import.meta.main) Deno.serve(createHandler(Deno.env));
+
+export function normalizeCoturnHost(value: string): string {
   let host = value.trim()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
     .replace(/^turns?:/i, '')
@@ -184,7 +185,7 @@ function normalizeCoturnHost(value: string): string {
 // Credencial TURN (password) = base64(HMAC-SHA1(secret, username)) — formato exigido
 // pelo mecanismo REST API do coturn (use-auth-secret). O SHA-1 aqui é aceitável:
 // é o algoritmo definido pelo próprio coturn e segue seguro dentro de HMAC.
-async function turnCredential(secret: string, username: string): Promise<string> {
+export async function turnCredential(secret: string, username: string): Promise<string> {
   const enc = new TextEncoder();
   try {
     // Caminho principal: WebCrypto (HMAC aceita SHA-1 no Deno/edge runtime).

@@ -14,14 +14,14 @@ Este guia publica o Telinha com **stack própria e gratuita**: seu projeto Supab
 | Cloudflare Realtime TURN (opcional) | TURN gerenciado | 1.000 GB/mês grátis; depois US$0,05/GB — requer cartão (ver seção 4C) |
 | STUN público | Fallback sem relay | R$0 (limitado) |
 
-Contas necessárias: **Supabase** (grátis) e **GitHub** (já tem). Opcional: **Metered** (Open Relay TURN, grátis por e-mail). Tenha Node.js 22+, Rust 1.88+ e Edge instalados para builds e testes.
+Contas necessárias: **um projeto Supabase que você controla** e **GitHub**. O fork não herda acesso ao Supabase do autor do repositório original: sem um projeto próprio com as migrations e a Edge Function publicadas, a versão hospedada não autentica nem cria salas. O Metered é opcional para TURN; Node.js 22+, Rust 1.88+ e Supabase CLI são necessários para os fluxos correspondentes de build e implantação.
 
 ## 1. Supabase (backend)
 
 1. Crie um projeto em [supabase.com](https://supabase.com) no plano **Free** (ex.: região `sa-east-1`). Anote a **URL do projeto** (`https://SEU-REF.supabase.co`) e, em Settings → API, a **publishable key** (`sb_publishable_...`). Ambos são públicos.
    - Atenção: projetos Free são **pausados após ~1 semana sem uso**. Reative pelo painel quando voltar a testar; o banco e as migrações são preservados.
 2. Habilite **Anonymous Sign-ins**: Authentication → Sign In / Providers → Anonymous → ativo.
-3. Proteja contra abuso no dashboard: em Authentication → Rate Limits, limite sign-ins anônimos por hora, e habilite **CAPTCHA** nas configurações de autenticação quando disponível.
+3. Proteja contra abuso no dashboard: em Authentication → Rate Limits, limite sign-ins anônimos por hora. **Não habilite a proteção CAPTCHA ainda:** o cliente atual não exibe hCaptcha/Cloudflare Turnstile nem envia `captchaToken` em `signInAnonymously()`. Ativar CAPTCHA sem essa integração bloqueia o login anônimo. A integração do desafio precisa ser feita no frontend antes de ativar essa proteção.
 4. Aplique as migrações de `supabase/migrations/` **em ordem de nome de arquivo** (cada arquivo é uma migração SQL completa; aplique cada uma uma única vez):
    - Pelo painel (sem CLI): SQL Editor → cole o conteúdo de cada arquivo, um por vez, na ordem, e execute.
    - Ou por CLI (opcional): `supabase login`, `supabase link --project-ref SEU-REF`, `supabase db push`.
@@ -41,7 +41,7 @@ Contas necessárias: **Supabase** (grátis) e **GitHub** (já tem). Opcional: **
 
 ## 2. Site no GitHub Pages (hospedagem)
 
-1. No repo `felipinhobxd/Telinha`: **Settings → Pages → Source: GitHub Actions**.
+1. No repo `felipinhobxd/Telinha`: **Settings → Pages → Source: GitHub Actions**. O Pages é adequado para o projeto pessoal/não comercial; os termos do GitHub restringem seu uso como hospedagem gratuita para software comercial como serviço (SaaS). Para oferecer o Telinha como serviço comercial, escolha outra hospedagem.
 2. Em **Settings → Secrets and variables → Actions → Variables** (não secrets — são públicos), crie:
    - `SUPABASE_URL` = `https://SEU-REF.supabase.co` (sem barra final)
    - `SUPABASE_PUBLISHABLE_KEY` = `sb_publishable_...`
@@ -71,23 +71,32 @@ Contas necessárias: **Supabase** (grátis) e **GitHub** (já tem). Opcional: **
 
 ## 4. TURN grátis (atravessa CGNAT/4G e NAT restrito)
 
-### 4A. Metered Open Relay — recomendado (R$0, sem VPS e sem cartão)
+### 4A. Metered Open Relay — opção gratuita sem VPS (20 GB/mês)
 
-TURN público e gratuito do Metered: **20 GB de tráfego por mês**, portas 80/443 (atravessa
-firewalls corporativos), TURNS+SSL, TCP e UDP, STUN incluso e roteamento para o servidor
-mais próximo. O tráfego é criptografado ponta a ponta (DTLS-SRTP): o servidor TURN apenas
-reencaminha pacotes cifrados — não consegue ler vídeo/áudio.
+O [Open Relay do Metered](https://www.metered.ca/tools/openrelay/) anuncia **20 GB de uso
+TURN gratuito por mês** e oferece portas 80/443, TURN sobre TCP/TLS, STUN e credenciais
+pela REST API. O payload WebRTC permanece criptografado ponta a ponta (DTLS-SRTP): o relay
+encaminha os pacotes, mas não consegue decodificar o áudio/vídeo.
 
-1. Cadastre-se grátis em https://dashboard.metered.ca/signup?tool=turnserver (por e-mail;
-   a página oficial não menciona cartão no plano free — confirme na hora do cadastro).
+1. Confira os requisitos de cadastro e a cota exibida no dashboard do [Open Relay](https://dashboard.metered.ca/signup?tool=turnserver); planos e condições podem mudar.
 2. No dashboard (Open Relay / TURN), copie a **URL da REST API de credenciais**
    (formato: `https://SEU-APP.metered.live/api/v1/turn/credentials?apiKey=...`).
-3. Configure o secret `METERED_TURN_API` com essa URL (seção 1.5). A edge function
+3. Configure o secret `METERED_TURN_API` com essa URL (seção 1.5). A Edge Function
    revalida usuário/sala/quota e repassa os `iceServers` que a API devolve.
 
-Cota realista: o compartilhamento típico consome ~1–3 Mbps por espectador (~0,5–1,3 GB/hora);
-os 20 GB/mês cobrem várias horas semanais de uso com 4 amigos. Por ser um servidor público
-compartilhado, não há SLA — se um dia sair do ar, use 4B ou 4C.
+**Atenção à conta de tráfego:** o Metered contabiliza os dados retransmitidos nas duas
+direções, entrada + saída combinadas ([explicação do dashboard](https://www.metered.ca/docs/turn-server-service/analytics-dashboard/)).
+Para uma estimativa simples, cada 1 Mbps sustentado durante uma hora equivale a cerca de
+0,45 GB. Com quatro espectadores usando 1–3 Mbps cada, o relay pode movimentar
+aproximadamente 8–24 Mbps somando entrada e saída, ou **3,6–10,8 GB por hora**. Nesse
+cenário, 20 GB representam cerca de **1,9–5,6 horas no mês**, não várias horas por semana.
+
+O perfil `1080p/60` do Telinha permite até 12 Mbps de vídeo por espectador. Se os quatro
+fluxos chegarem a esse limite e todos usarem TURN, o tráfego teórico combinado pode chegar
+a aproximadamente **43,2 GB por hora**, antes de overhead. O bitrate real varia com a
+captura e a rede; conexões P2P diretas não consomem a cota do relay. Monitore o uso no
+dashboard e reduza a qualidade ou limite o tempo de transmissão quando necessário.
+
 
 ### 4B. coturn em máquina própria — R$0 (sem depender de ninguém)
 
@@ -132,7 +141,7 @@ cargo test --locked   # servidor legado (Rust)
 - **Sem vídeo em CGNAT/4G** — Sintoma: um participante em rede móvel (ou operadora fixa CGNAT) fica sem stream, ICE não completa. Causa: sem relay TURN, STUN sozinho não atravessa NAT restrito. Solução: configure Metered Open Relay (4A), coturn (4B) ou Cloudflare TURN (4C) e verifique `SITE_ORIGIN`/secrets. Teste em `edge://webrtc-internals`: candidates `relay` devem aparecer.
 - **iOS Safari sem "Compartilhar tela"** — `getDisplayMedia` não existe no iOS: iPhone/iPad podem **assistir** (e instalar a PWA), mas não transmitir. Para transmitir, use Chrome/Edge em desktop ou Android.
 - **PWA offline** — o service worker mantém a interface disponível sem internet, mas login, convites e novas conexões exigem rede. Se algo travar offline, reconecte e recarregue.
-- **"Login falhou" / sign-in anônimo negado** — rate limit de sign-ins ou CAPTCHA do Supabase. Aguarde, reduza a frequência de novos perfis no mesmo navegador, ou ajuste os limites em Authentication → Rate Limits no dashboard.
+- **"Login falhou" / sign-in anônimo negado** — confira a disponibilidade do projeto, Anonymous Sign-ins e Authentication → Rate Limits. Se CAPTCHA foi ativado no Supabase, desative temporariamente: o frontend atual ainda não envia `captchaToken`.
 - **Sala expira em ~3 minutos** — comportamento esperado: `telinha.rooms.expires` vence 3 minutos após a criação/última atualização. Conexão direta já ativa pode continuar até os participantes encerrarem; para retransmitir, crie nova sala.
 
 ## O que NÃO muda
