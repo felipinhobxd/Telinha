@@ -9,6 +9,7 @@ Este documento separa o que já está **implementado e testado localmente** do q
   - `20261221232616_amigos.sql` — perfis, amizades, dispatcher.
   - `20261221233000_sinais_ack.sql` — **ACK de sinalização**: prefixos confirmados são removidos, o limite de 128 passa a valer para a fila **pendente**, índices e limpeza reforçados no cron.
   - `20261222000000_hardening.sql` — códigos de amigo com 16 símbolos sem ambiguidade, busca case-insensitive, quota anti-enumeração para `add`, comentários LGPD na exclusão de conta.
+  - `20261223120000_rate_limit_invalid_friend_codes.sql` — mantém a quota de tentativas inválidas de códigos de amizade, sem deixar a exceção do PostgreSQL desfazer o contador.
 - Cliente (`web/`): re-tentativa de sinais com deduplicação, restart ICE adiado durante negociação, reconstrução de conexão pelo anfitrião, qualidade automática por espectador, beacon de saída, exclusão de conta.
 - Testes locais verdes: `npm test` (access + browser/E2E), `cargo test --locked`; clippy e fmt limpos.
 - CI: `build.yml` (fmt/clippy/test, E2E do browser, launcher e release por tag `v*`) e `pages.yml` (deploy do site no GitHub Pages). As Actions externas são fixadas por SHA; Dependabot monitora workflows, npm e Cargo; o job de build do Pages não recebe permissões de deploy.
