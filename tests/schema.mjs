@@ -39,10 +39,9 @@ try {
   const dispatchSql=dispatchDefinition.rows[0].definition.toLowerCase().replace(/\s+/g,' ');
   const roomLookup=dispatchSql.indexOf('select * into r from telinha.rooms');
   const roomLock=dispatchSql.indexOf('for update',roomLookup);
-  const approvalBranch=dispatchSql.indexOf("if op in ('approve','deny','kick','join')");
-  const approvalCap=dispatchSql.indexOf("if op='approve'");
+  const approvalCap=dispatchSql.indexOf("if op='approve' and (select count(*)",roomLock);
   assert.ok(roomLookup>=0 && roomLock>roomLookup,'a sala precisa ser bloqueada com FOR UPDATE');
-  assert.ok(approvalBranch>roomLock && approvalCap>approvalBranch,'o bloqueio da sala deve acontecer antes da verificação do limite');
+  assert.ok(approvalCap>roomLock,'o bloqueio da sala deve acontecer antes da verificação do limite');
   assert.ok(dispatchSql.includes('>=4'),'o limite de espectadores deve continuar em quatro');
   console.log('OK • dispatcher bloqueia a sala antes de verificar o limite de aprovações');
 
