@@ -49,10 +49,10 @@ export function createHandler(env: Environment, upstreamFetch: typeof fetch = fe
     'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Cache-Control': 'no-store', 'Vary': 'Origin'
   };
   return async (req: Request) => {
-  const reply = (status: number, data: unknown = {}) => Response.json(data, { status, headers });
-  const fail = (status: number, message?: string) => {
-    const def = ERRORS[status] ?? ERRORS[403];
-    return reply(status, { error: message ?? def.error, code: def.code });
+    const reply = (status: number, data: unknown = {}) => Response.json(data, { status, headers });
+    const fail = (status: number, message?: string) => {
+      const def = ERRORS[status] ?? ERRORS[403];
+      return reply(status, { error: message ?? def.error, code: def.code });
   };
   if (!expectedOrigin || normOrigin(req.headers.get('origin') ?? '') !== expectedOrigin) return fail(403, 'Origem não permitida.');
   if (req.method === 'OPTIONS') return reply(200);
