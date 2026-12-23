@@ -43,6 +43,7 @@ npm run build   # gera dist/
 npm run test:db        # autorização, ACK, moderação e quotas (PGlite)
 npm run test:concurrency # concorrência de espectadores e quota de códigos inválidos em PostgreSQL real (requer DATABASE_URL e psql)
 npm run test:browser   # E2E: 4 vídeos, quedas, sinalização, recarga e expulsão (Playwright/Edge)
+npm run test:pwa       # Navegador real: instalação, offline, atualização incompleta e rollback do Service Worker
 npm run test:sw        # Service Worker: instalação, assets essenciais, cache parcial e rollback
 npm run test:workflows # actions imutáveis, permissões mínimas e atualização de dependências
 npm test               # todas as verificações acima
@@ -50,6 +51,8 @@ cargo test --locked    # servidor legado (compactação por ACK, limites, túnel
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 ```
+
+Depois do deploy no GitHub Pages, o workflow `Pages` também executa um smoke test HTTP dos recursos publicados (HTML, CSP, JavaScript, CSS, manifesto, Service Worker e ícones). As auditorias de segurança rodam automaticamente toda segunda-feira, além de PRs e pushes.
 
 O que cada camada cobre de verdade:
 
