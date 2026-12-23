@@ -11,7 +11,7 @@ function equal<T>(actual: T, expected: T, message: string) {
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {status,headers:{'content-type':'application/json'}});
 }
-const baseEnv = {
+const baseEnv: Record<string,string> = {
   SITE_ORIGIN: 'https://app.example/',
   SUPABASE_URL: 'https://project.supabase.co',
   SUPABASE_ANON_KEY: 'anon-test-key',
