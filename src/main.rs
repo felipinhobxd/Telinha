@@ -677,7 +677,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn limiter_never_exceeds_the_tracked_ip_cap() {
         let limiter = Limiter::default();
@@ -778,13 +777,9 @@ mod tests {
             rooms.get_mut(room["id"].as_str().unwrap()).unwrap().seen =
                 Instant::now() - LEASE - Duration::from_secs(1);
         }
-        let expired = call(
-            &app,
-            "state",
-            json!({"id":room["id"],"key":room["key"]}),
-        )
-        .await
-        .unwrap_err();
+        let expired = call(&app, "state", json!({"id":room["id"],"key":room["key"]}))
+            .await
+            .unwrap_err();
         assert_eq!(expired.0, StatusCode::NOT_FOUND);
 
         let second = call(&app, "create", json!({"key":"local"}))
@@ -798,8 +793,10 @@ mod tests {
         {
             let mut rooms = app.rooms.lock().unwrap();
             let room = rooms.get_mut(second["id"].as_str().unwrap()).unwrap();
-            room.viewers.get_mut(viewer["generation"].as_str().unwrap()).unwrap().seen =
-                Instant::now() - LEASE - Duration::from_secs(1);
+            room.viewers
+                .get_mut(viewer["generation"].as_str().unwrap())
+                .unwrap()
+                .seen = Instant::now() - LEASE - Duration::from_secs(1);
         }
         let expired_viewer = call(
             &app,
