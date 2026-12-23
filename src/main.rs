@@ -74,13 +74,18 @@ impl Limiter {
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         // Poda preguiçosa: com o mapa grande, descarta IPs sem pedidos recentes.
-        if hits.len() >= MAX_TRACKED_IPS {
+        if !hits.contains_key(&ip) && hits.len() >= MAX_TRACKED_IPS {
             hits.retain(|_, (creates, joins)| {
                 creates
                     .iter()
                     .chain(joins.iter())
                     .any(|seen| now.duration_since(*seen) < RATE_WINDOW)
             });
+            // Sem espaço depois da poda, não adiciona outro IP: evita crescimento
+            // ilimitado do mapa quando muitos endereços diferentes chegam ativos.
+            if hits.len() >= MAX_TRACKED_IPS {
+                return false;
+            }
         }
         let entry = hits.entry(ip).or_default();
         let (bucket, limit) = if create {
@@ -670,6 +675,169 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+
+    #[test]
+    fn limiter_never_exceeds_the_tracked_ip_cap() {
+        let limiter = Limiter::default();
+        for raw in 0..MAX_TRACKED_IPS as u32 {
+            let ip = IpAddr::V4(std::net::Ipv4Addr::from(raw));
+            assert!(limiter.allow(ip, true));
+        }
+        assert_eq!(limiter.hits.lock().unwrap().len(), MAX_TRACKED_IPS);
+        let overflow: IpAddr = "203.0.113.10".parse().unwrap();
+        assert!(!limiter.allow(overflow, true));
+        assert_eq!(limiter.hits.lock().unwrap().len(), MAX_TRACKED_IPS);
+        // IPs já conhecidos continuam a poder usar a sua quota normal.
+        assert!(limiter.allow(IpAddr::V4(std::net::Ipv4Addr::from(1)), true));
+    }
+
+    #[test]
+    fn limiter_reclaims_expired_ips_before_admitting_new_ones() {
+        let limiter = Limiter::default();
+        let stale = Instant::now() - RATE_WINDOW - Duration::from_secs(1);
+        {
+            let mut hits = limiter.hits.lock().unwrap();
+            for raw in 0..MAX_TRACKED_IPS as u32 {
+                hits.insert(
+                    IpAddr::V4(std::net::Ipv4Addr::from(raw)),
+                    (vec![stale], vec![]),
+                );
+            }
+        }
+        let next: IpAddr = "203.0.113.11".parse().unwrap();
+        assert!(limiter.allow(next, true));
+        let hits = limiter.hits.lock().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits.contains_key(&next));
+    }
+
+    #[tokio::test]
+    async fn room_rejects_a_fifth_viewer() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        for index in 1..=MAX_VIEWERS {
+            let ip: SocketAddr = format!("10.0.0.{}:40000", index).parse().unwrap();
+            assert!(
+                call_from(ip, &app, "join", json!({"id":room["id"]}))
+                    .await
+                    .is_ok()
+            );
+        }
+        let error = call_from(
+            "10.0.1.1:40000".parse().unwrap(),
+            &app,
+            "join",
+            json!({"id":room["id"]}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::CONFLICT);
+        let state = call(&app, "state", json!({"id":room["id"],"key":room["key"]}))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(state["peers"].as_array().unwrap().len(), MAX_VIEWERS);
+    }
+
+    #[tokio::test]
+    async fn room_rejects_creation_after_the_global_room_cap() {
+        let app = app();
+        for index in 1..=MAX_ROOMS {
+            let ip: SocketAddr = format!("10.1.0.{}:40000", index).parse().unwrap();
+            assert!(
+                call_from(ip, &app, "create", json!({"key":"local"}))
+                    .await
+                    .is_ok()
+            );
+        }
+        let error = call_from(
+            "10.1.1.1:40000".parse().unwrap(),
+            &app,
+            "create",
+            json!({"key":"local"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn expired_rooms_and_viewer_leases_are_rejected() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        {
+            let mut rooms = app.rooms.lock().unwrap();
+            rooms.get_mut(room["id"].as_str().unwrap()).unwrap().seen =
+                Instant::now() - LEASE - Duration::from_secs(1);
+        }
+        let expired = call(
+            &app,
+            "state",
+            json!({"id":room["id"],"key":room["key"]}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(expired.0, StatusCode::NOT_FOUND);
+
+        let second = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        let viewer = call(&app, "join", json!({"id":second["id"]}))
+            .await
+            .unwrap()
+            .0;
+        {
+            let mut rooms = app.rooms.lock().unwrap();
+            let room = rooms.get_mut(second["id"].as_str().unwrap()).unwrap();
+            room.viewers.get_mut(viewer["generation"].as_str().unwrap()).unwrap().seen =
+                Instant::now() - LEASE - Duration::from_secs(1);
+        }
+        let expired_viewer = call(
+            &app,
+            "state",
+            json!({"id":second["id"],"generation":viewer["generation"],"key":viewer["key"]}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(expired_viewer.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn host_and_viewer_keys_cannot_be_forged() {
+        let app = app();
+        let room = call(&app, "create", json!({"key":"local"}))
+            .await
+            .unwrap()
+            .0;
+        let viewer = call(&app, "join", json!({"id":room["id"]}))
+            .await
+            .unwrap()
+            .0;
+        let bad_host = call(
+            &app,
+            "state",
+            json!({"id":room["id"],"key":"wrong-host-key"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_host.0, StatusCode::NOT_FOUND);
+        let bad_viewer = call(
+            &app,
+            "state",
+            json!({"id":room["id"],"generation":viewer["generation"],"key":"wrong-viewer-key"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad_viewer.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
