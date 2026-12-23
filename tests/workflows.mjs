@@ -16,6 +16,10 @@ for(const [file,content] of [['build.yml',build],['pages.yml',pages]]) {
     assert.match(ref,/^[a-f0-9]{40}$/i,file+' contém action sem SHA imutável: '+action);
   }
 }
+assert.match(build,/^  concurrency:\n/m,'CI precisa ter um job dedicado à concorrência real');
+assert.match(build,/image: postgres:17\\.4/,'o teste concorrente precisa usar PostgreSQL');
+assert.match(build,/run: npm run test:concurrency/,'CI precisa executar o teste de concorrência');
+assert.match(build,/needs: \\[rust, web, edge, concurrency\\]/,'a compilação Windows precisa aguardar os testes de concorrência');
 assert.match(pages,/^permissions:\n  contents: read\n/m,'permissões globais devem ser somente leitura');
 assert.doesNotMatch(pages,/^  pages: write\s*$/m,'build não pode herdar pages:write');
 assert.doesNotMatch(pages,/^  id-token: write\s*$/m,'build não pode herdar id-token:write');
