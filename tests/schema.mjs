@@ -35,6 +35,17 @@ try {
   assert.match(api.config,/search_path=/);
   console.log('OK • SECURITY DEFINER/INVOKER e search_path das funções sensíveis');
 
+  const dispatchDefinition=await db.query("select pg_get_functiondef('telinha.dispatch(text,jsonb)'::regprocedure) as definition");
+  const dispatchSql=dispatchDefinition.rows[0].definition.toLowerCase().replace(/\s+/g,' ');
+  const roomLookup=dispatchSql.indexOf('select * into r from telinha.rooms');
+  const roomLock=dispatchSql.indexOf('for update',roomLookup);
+  const approvalBranch=dispatchSql.indexOf("if op in ('approve','deny','kick','join')");
+  const approvalCap=dispatchSql.indexOf("if op='approve'");
+  assert.ok(roomLookup>=0 && roomLock>roomLookup,'a sala precisa ser bloqueada com FOR UPDATE');
+  assert.ok(approvalBranch>roomLock && approvalCap>approvalBranch,'o bloqueio da sala deve acontecer antes da verificação do limite');
+  assert.ok(dispatchSql.includes('>=4'),'o limite de espectadores deve continuar em quatro');
+  console.log('OK • dispatcher bloqueia a sala antes de verificar o limite de aprovações');
+
   const policies=await db.query("select policyname,roles,cmd,qual from pg_policies where schemaname='realtime' and tablename='messages'");
   const inbox=policies.rows.find(policy=>policy.policyname==='telinha_inbox');
   assert.ok(inbox,'política de leitura Realtime ausente');
