@@ -34,7 +34,8 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY: sb_publishable_verificacao
         run: node build.mjs
   windows:
-    if: github.event_name == 'push'
+    # Compile the Windows launcher on PRs too; releases still happen only for v* tags.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     needs: [rust, web]
     runs-on: windows-latest
     steps:
