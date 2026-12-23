@@ -19,10 +19,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Auditar workflows com zizmor
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 -m venv "$RUNNER_TEMP/zizmor"
           "$RUNNER_TEMP/zizmor/bin/pip" install --disable-pip-version-check "zizmor==1.33.1"
-          "$RUNNER_TEMP/zizmor/bin/zizmor" --strict-collection --format=github --min-severity=medium .github/workflows
+          "$RUNNER_TEMP/zizmor/bin/zizmor" --gh-token "$GITHUB_TOKEN" --strict-collection --format=github --min-severity=medium .github/workflows
   gitleaks:
     runs-on: ubuntu-latest
     permissions:
@@ -50,7 +52,7 @@ jobs:
         with:
           node-version: 22
       - name: Auditar dependências de produção do npm
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable

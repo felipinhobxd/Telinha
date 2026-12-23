@@ -32,11 +32,12 @@ for(const ecosystem of ['github-actions','npm','cargo']) {
 assert.ok(dependabot.includes('directory: "/launcher"'),'Dependabot precisa monitorar o launcher Rust');
 assert.match(security,/^  workflow-security:\n/m,'CI precisa auditar GitHub Actions com zizmor');
 assert.match(security,/zizmor==1\.33\.1/,'zizmor deve usar versão fixa');
+assert.match(security,/--gh-token "\$GITHUB_TOKEN"/,'zizmor deve executar auditorias online com token explícito');
 assert.match(security,/--strict-collection --format=github --min-severity=medium/,'zizmor precisa falhar e emitir anotações para achados relevantes');
 assert.match(security,/^  gitleaks:\n/m,'CI precisa procurar segredos no histórico');
 assert.match(security,/GITLEAKS_ENABLE_COMMENTS: "false"/,'scanner não deve publicar comentários automaticamente');
 assert.match(security,/^  dependency-audit:\n/m,'CI precisa auditar dependências já presentes');
-assert.match(security,/npm audit --omit=dev --audit-level=high/,'CI precisa auditar dependências de produção npm');
+assert.match(security,/npm audit --audit-level=high/,'CI precisa auditar dependências npm de produção e desenvolvimento');
 assert.match(security,/cargo install cargo-audit --version 0\.23\.0 --locked/,'cargo-audit precisa ter versão fixa');
 assert.match(security,/cargo audit --file Cargo\.lock/,'CI precisa auditar o servidor Rust');
 assert.match(security,/cargo audit --file launcher\/Cargo\.lock/,'CI precisa auditar o launcher Rust');
