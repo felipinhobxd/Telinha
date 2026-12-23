@@ -114,13 +114,12 @@ IFS= read -r gate_ready <&"$GATE_OUT"
 declare -a worker_pids=()
 for i in "${!generations[@]}"; do
   (
-    args="{\\"id\\":\\"$room_id\\",\\"generation\\":\\"${generations[$i]}\\"}"
+    args="$(jq -cn --arg id "$room_id" --arg generation "${generations[$i]}" '{id:$id,generation:$generation}')"
     if psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
       >"$TMP/out-$i" 2>"$TMP/err-$i" <<SQL
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SELECT pg_advisory_xact_lock_shared($GATE_CLASS,$GATE_OBJECT);
-INSERT INTO auth.users(id) VALUES ('$host') ON CONFLICT DO NOTHING;
 SET LOCAL ROLE authenticated;
 SELECT set_config('test.uid','$host',true);
 SELECT public.telinha_room('approve','${args}'::jsonb);
