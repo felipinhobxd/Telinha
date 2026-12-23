@@ -59,7 +59,7 @@ Deno.test('normaliza hostname, porta TURN, URL completa e IPv6',()=>{
 
 Deno.test('credencial TURN corresponde ao vetor RFC HMAC-SHA1 conhecido',async()=>{
   const value=await turnCredential('Jefe','what do ya want for nothing?');
-  equal(value,'3nybhbi3iqa8ino29wqQcBydtNk=','HMAC-SHA1 precisa seguir o formato REST do coturn');
+  equal(value,'7/zfauXrL6LSdBbV8YTfnCWafHk=','HMAC-SHA1 precisa seguir o formato REST do coturn');
 });
 
 Deno.test('recusa origem inesperada e origem configurada vazia sem chamar dependências',async()=>{
