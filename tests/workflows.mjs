@@ -19,6 +19,8 @@ for(const [file,content] of [['build.yml',build],['pages.yml',pages],['security.
   }
 }
 assert.match(build,/^  concurrency:\n/m,'CI precisa ter um job dedicado à concorrência real');
+assert.match(build,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'build deve cancelar execuções antigas da mesma PR');
+assert.match(security,/^concurrency:\n  group: \$\{\{ github\.workflow \}\}/m,'segurança deve cancelar execuções antigas da mesma PR');
 assert.match(build,/image: postgres:17\.4/,'o teste concorrente precisa usar PostgreSQL');
 assert.match(build,/run: npm run test:concurrency/,'CI precisa executar o teste de concorrência');
 assert.match(build,/needs: \[rust, web, edge, concurrency\]/,'a compilação Windows precisa aguardar os testes de concorrência');

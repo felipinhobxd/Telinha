@@ -57,7 +57,7 @@ O que cada camada cobre de verdade:
 - **`test:concurrency`**: aplica as migrations em um serviço PostgreSQL do GitHub Actions e disputa cinco aprovações em cinco conexões independentes; exatamente quatro devem passar.
 - **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
 - **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
-- **`test:workflows`**: verifica SHAs imutáveis em todos os workflows, permissões mínimas, checks de segurança, CodeQL, revisão/auditoria de dependências e configuração do Dependabot.
+- **`test:workflows`**: verifica SHAs imutáveis em todos os workflows, permissões mínimas, checks de segurança, CodeQL e auditoria de dependências e configuração do Dependabot.
 - **`cargo test`**: compactação por ACK do servidor legado, limites por IP, ciclo completo sala → entrada → saída.
 
 ## Configuração externa (exige o dono da infraestrutura)
