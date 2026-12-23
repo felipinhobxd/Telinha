@@ -40,15 +40,15 @@ try {
   assert.ok(inbox,'política de leitura Realtime ausente');
   assert.deepEqual(inbox.roles,['authenticated']);
   assert.equal(inbox.cmd,'SELECT');
-  assert.match(inbox.qual,/realtime\\.topic/);
-  assert.match(inbox.qual,/auth\\.uid/);
+  assert.ok(inbox.qual.includes('realtime.topic'));
+  assert.ok(inbox.qual.includes('auth.uid'));
   console.log('OK • Realtime restringe a leitura ao tópico privado da identidade autenticada');
 
   const indexes=await db.query("select indexname,indexdef from pg_indexes where schemaname='telinha'");
   const codeIndex=indexes.rows.find(row=>row.indexname==='telinha_profiles_code_ci');
   assert.ok(codeIndex);
   assert.match(codeIndex.indexdef,/UNIQUE/i);
-  assert.match(codeIndex.indexdef,/upper\\(code\\)/i);
+  assert.ok(codeIndex.indexdef.toLowerCase().includes('upper(code)'));
   assert.ok(indexes.rows.some(row=>row.indexname==='one_friendship'));
   assert.ok(indexes.rows.some(row=>/signals.*seat.*seq/.test(row.indexdef)));
   console.log('OK • unicidade de códigos, amizades e índice da fila de sinais');
@@ -56,9 +56,9 @@ try {
   const cron=await db.query("select jobname,schedule,command from cron.job where jobname='telinha-expire'");
   assert.equal(cron.rows.length,1,'deve existir exatamente um job de limpeza');
   assert.equal(cron.rows[0].schedule,'* * * * *');
-  assert.match(cron.rows[0].command,/delete from telinha\\.rooms/i);
-  assert.match(cron.rows[0].command,/delete from telinha\\.seats/i);
-  assert.match(cron.rows[0].command,/delete from telinha\\.quotas/i);
+  assert.ok(cron.rows[0].command.toLowerCase().includes('delete from telinha.rooms'));
+  assert.ok(cron.rows[0].command.toLowerCase().includes('delete from telinha.seats'));
+  assert.ok(cron.rows[0].command.toLowerCase().includes('delete from telinha.quotas'));
   console.log('OK • cron de expiração remove salas, assentos e quotas antigas');
 
   const constraints=await db.query("select conname from pg_constraint c join pg_namespace n on n.oid=c.connamespace where n.nspname='telinha'");
