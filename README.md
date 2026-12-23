@@ -52,7 +52,7 @@ cargo fmt --check
 
 O que cada camada cobre de verdade:
 
-- **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/ RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta.
+- **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta e rate limit de tentativas de códigos inválidos.
 - **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
 - **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
 - **`test:workflows`**: falha se uma GitHub Action voltar a usar tag móvel, se o job de build voltar a receber permissão de deploy ou se Dependabot deixar de monitorar npm/Cargo/GitHub Actions.
@@ -88,7 +88,7 @@ Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHu
 ```
 web/            # interface (app.js, cloud.js, style.css, sw.js, manifest)
 supabase/
-  migrations/   # 4 migrations: núcleo, amizades, ACK de sinalização, hardening
+  migrations/   # 5 migrations: núcleo, amizades, ACK de sinalização, hardening e correção do rate limit de convites
   functions/turn/  # Edge Function: credenciais TURN temporárias
 tests/          # db.mjs (harness PGlite), access.mjs, browser.mjs
 src/            # servidor legado Rust (main.rs, desktop.rs)
