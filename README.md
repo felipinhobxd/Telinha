@@ -83,7 +83,7 @@ Precisa de `rc.exe` (Windows SDK / toolchain MSVC) ou `windres` (MinGW). O GitHu
 
 ## CI
 
-`.github/workflows/build.yml` roda em PRs e pushes: `rust`, `web`, `edge`, `concurrency` e `windows`; `release` só roda em tags `v*`. `.github/workflows/security.yml` adiciona `workflow-security` (zizmor), `gitleaks`, `dependency-review`, `dependency-audit`, `codeql-js` e `codeql-rust`. `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Para exigir PR e os onze checks antes de integrar, siga [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md). A regra de proteção precisa ser habilitada nas configurações do GitHub.
+`.github/workflows/build.yml` roda em PRs e pushes: `rust`, `web`, `edge`, `concurrency` e `windows`; `release` só roda em tags `v*`. `.github/workflows/security.yml` adiciona `workflow-security` (zizmor), `gitleaks`, `dependency-audit`, `codeql-js` e `codeql-rust`. `.github/workflows/pages.yml` publica o site no GitHub Pages a cada push em `main`. Para exigir PR e os dez checks antes de integrar, siga [.github/BRANCH_PROTECTION.md](.github/BRANCH_PROTECTION.md). A regra de proteção precisa ser habilitada nas configurações do GitHub.
 
 ## Mapa do repositório
 

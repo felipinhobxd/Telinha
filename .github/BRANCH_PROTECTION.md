@@ -7,7 +7,7 @@ Configure uma regra em **Settings → Branches → Add branch protection rule**:
 - **Branch name pattern:** `main`
 - Ative **Require a pull request before merging**.
 - Como o repositório é mantido por uma única pessoa, deixe o número de aprovações obrigatórias em **0**. Isso exige PR sem bloquear o próprio mantenedor.
-- Ative **Require status checks to pass before merging** e selecione os onze checks:
+- Ative **Require status checks to pass before merging** e selecione os dez checks:
   - `rust`
   - `web`
   - `edge`
@@ -15,7 +15,6 @@ Configure uma regra em **Settings → Branches → Add branch protection rule**:
   - `windows`
   - `workflow-security`
   - `gitleaks`
-  - `dependency-review`
   - `dependency-audit`
   - `codeql-js`
   - `codeql-rust`
@@ -25,4 +24,4 @@ Configure uma regra em **Settings → Branches → Add branch protection rule**:
 
 Não exija o job `release`: ele é intencionalmente ignorado em PRs e só roda quando uma tag `v*` é publicada.
 
-Depois de salvar, confirme em **Settings → Branches** que a regra aparece aplicada à branch `main`. O fluxo de trabalho normal passa a ser abrir PR, esperar os onze checks de build e segurança e fazer squash merge.
+Depois de salvar, confirme em **Settings → Branches** que a regra aparece aplicada à branch `main`. O fluxo de trabalho normal passa a ser abrir PR, esperar os dez checks de build e segurança e fazer squash merge.

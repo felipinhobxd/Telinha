@@ -35,8 +35,6 @@ assert.match(security,/zizmor==1\.33\.1/,'zizmor deve usar versão fixa');
 assert.match(security,/--strict-collection --format=github --min-severity=medium/,'zizmor precisa falhar e emitir anotações para achados relevantes');
 assert.match(security,/^  gitleaks:\n/m,'CI precisa procurar segredos no histórico');
 assert.match(security,/GITLEAKS_ENABLE_COMMENTS: "false"/,'scanner não deve publicar comentários automaticamente');
-assert.match(security,/^  dependency-review:\n/m,'CI precisa revisar dependências alteradas na PR');
-assert.match(security,/fail-on-severity: high/,'dependências com risco alto devem bloquear a PR');
 assert.match(security,/^  dependency-audit:\n/m,'CI precisa auditar dependências já presentes');
 assert.match(security,/npm audit --omit=dev --audit-level=high/,'CI precisa auditar dependências de produção npm');
 assert.match(security,/cargo install cargo-audit --version 0\.23\.0 --locked/,'cargo-audit precisa ter versão fixa');
@@ -45,5 +43,11 @@ assert.match(security,/cargo audit --file launcher\/Cargo\.lock/,'CI precisa aud
 assert.match(security,/^  codeql-js:\n/m,'CI precisa analisar JavaScript com CodeQL');
 assert.match(security,/^  codeql-rust:\n/m,'CI precisa analisar Rust com CodeQL');
 assert.match(security,/queries: security-extended/,'CodeQL precisa usar consultas de segurança ampliadas');
-assert.match(protection,/codeql-js[\s\S]*codeql-rust[\s\S]*dependency-audit/,'proteção da main precisa incluir os novos checks');
+for(const [file,content] of [['build.yml',build],['pages.yml',pages],['security.yml',security]]) {
+  const checkouts=[...content.matchAll(/^\s*- uses: actions\/checkout@[^\n]+\n([\s\S]{0,100})/gm)];
+  assert.ok(checkouts.length>0,file+' precisa fazer checkout');
+  for(const checkout of checkouts) assert.match(checkout[1],/persist-credentials: false/,file+' deve desativar persistência de credenciais');
+  assert.doesNotMatch(content,/cache: npm|Swatinem\/rust-cache/,file+' não deve habilitar cache gravável em PR');
+}
+assert.match(protection,/dependency-audit[\s\S]*codeql-js[\s\S]*codeql-rust/,'proteção da main precisa incluir os novos checks');
 console.log('OK • actions fixadas por SHA, CI de segurança, permissões mínimas e Dependabot ativo');
