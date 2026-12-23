@@ -22,7 +22,7 @@ try {
   const stranger=await identity('Estranho');
   const ownerCode=(await call(owner,'contacts')).me.code;
   const friendCode=(await call(friend,'contacts')).me.code;
-  assert.match(ownerCode,/^[A-HJ-NP-Z2-9]{16}$/,'código deve usar 16 caracteres não ambíguos');
+  assert.match(ownerCode,/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{16}$/,'código deve usar 16 caracteres não ambíguos');
   await assert.rejects(call(owner,'add',{code:ownerCode}),/Código de amigo inválido/);
   await call(friend,'add',{code:ownerCode.toLowerCase()});
   await call(owner,'add',{code:friendCode});
