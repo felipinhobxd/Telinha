@@ -11,6 +11,7 @@ Configure uma regra em **Settings → Branches → Add branch protection rule**:
   - `rust`
   - `web`
   - `edge`
+  - `concurrency`
   - `windows`
 - Ative **Require conversation resolution**.
 - Deixe desativados **Allow force pushes** e **Allow deletions**.
@@ -18,4 +19,4 @@ Configure uma regra em **Settings → Branches → Add branch protection rule**:
 
 Não exija o job `release`: ele é intencionalmente ignorado em PRs e só roda quando uma tag `v*` é publicada.
 
-Depois de salvar, confirme em **Settings → Branches** que a regra aparece aplicada à branch `main`. O fluxo de trabalho normal passa a ser abrir PR, esperar os quatro checks e fazer squash merge.
+Depois de salvar, confirme em **Settings → Branches** que a regra aparece aplicada à branch `main`. O fluxo de trabalho normal passa a ser abrir PR, esperar os cinco checks e fazer squash merge.
