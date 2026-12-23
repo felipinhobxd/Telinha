@@ -60,16 +60,11 @@ for(const [file,content] of [['build.yml',build],['pages.yml',pages],['security.
   assert.doesNotMatch(content,/cache: npm|Swatinem\/rust-cache/,file+' não deve habilitar cache gravável em PR');
 }
 assert.match(protection,/dependency-audit[\s\S]*codeql-js[\s\S]*codeql-rust/,'proteção da main precisa incluir os novos checks');
-assert.match(security,/^  schedule:\\n    - cron: '17 6 \\* \\* 1'/m,'auditorias de segurança precisam rodar semanalmente');
-assert.match(pages,/^    outputs:\\n      page_url: \\$\\{\\{ steps\\.deployment\\.outputs\\.page_url \\}\\}/m,'deploy precisa exportar URL para o smoke test');
-assert.match(pages,/^  smoke-test:\\n/m,'Pages precisa validar o site depois do deploy');
-assert.match(pages,/^    needs: deploy$/m,'smoke test precisa aguardar o deploy');
-for(const asset of ['app.js','style.css','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','telinha.ico']) assert.ok(pages.includes(asset),'smoke test não verifica '+asset);
-assert.match(security,/^  schedule:\n    - cron: '17 6 \\* \\* 1'/m,'auditorias de segurança precisam rodar semanalmente');
-assert.match(pages,/^    outputs:\n      page_url: \\$\\{\\{ steps\\.deployment\\.outputs\\.page_url \\}\\}/m,'deploy precisa exportar URL para o smoke test');
+assert.match(security,/^  schedule:\n    - cron: '17 6 \* \* 1'/m,'auditorias de segurança precisam rodar semanalmente');
+assert.match(pages,/^    outputs:\n      page_url: \$\{\{ steps\.deployment\.outputs\.page_url \}\}/m,'deploy precisa exportar URL para o smoke test');
 assert.match(pages,/^  smoke-test:\n/m,'Pages precisa validar o site depois do deploy');
 assert.match(pages,/^    needs: deploy$/m,'smoke test precisa aguardar o deploy');
 for(const asset of ['app.js','style.css','manifest.webmanifest','sw.js','icon-192.png','icon-512.png','telinha.ico']) assert.ok(pages.includes(asset),'smoke test não verifica '+asset);
 const packageJson=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
-assert.match(packageJson.scripts.test,/tests\\/pwa\\.mjs/,'npm test precisa executar o teste PWA no navegador real');
+assert.ok(packageJson.scripts.test.includes('node tests/pwa.mjs'),'npm test precisa executar o teste PWA no navegador real');
 console.log('OK • actions fixadas por SHA, CI de segurança, permissões mínimas e Dependabot ativo');
