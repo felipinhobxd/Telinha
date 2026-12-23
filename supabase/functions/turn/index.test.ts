@@ -1,5 +1,5 @@
 import {
-  createHandler, normalizeCoturnHost, turnCredential
+  createHandler, normalizeCoturnHost, turnCredential, validateIceServers
 } from './index.ts';
 
 function check(value: unknown, message: string): asserts value {
@@ -98,7 +98,25 @@ Deno.test('revalida o token no Auth antes de consultar sala',async()=>{
   check(fake.calls[0].url.endsWith('/auth/v1/user'),'a primeira chamada deve validar o token');
 });
 
-Deno.test('valida JSON, tipos, campos obrigatórios e limite de 256 caracteres',async()=>{
+Deno.test('rejeita configuração Supabase ausente, insegura ou com caminho antes de chamar Auth',async()=>{
+  const cases=[
+    {SUPABASE_URL:'',SUPABASE_ANON_KEY:'anon'},
+    {SUPABASE_URL:'http://project.supabase.co',SUPABASE_ANON_KEY:'anon'},
+    {SUPABASE_URL:'https://user:pass@project.supabase.co',SUPABASE_ANON_KEY:'anon'},
+    {SUPABASE_URL:'https://project.supabase.co/path',SUPABASE_ANON_KEY:'anon'},
+    {SUPABASE_URL:'https://project.supabase.co?token=x',SUPABASE_ANON_KEY:'anon'},
+    {SUPABASE_URL:'https://project.supabase.co',SUPABASE_ANON_KEY:''},
+  ];
+  for(const values of cases) {
+    const fake=mock();
+    const response=await createHandler(env(values),fake.fetcher)(request());
+    equal(response.status,503,'configuração inválida deve gerar 503');
+    equal((await response.json()).code,'misconfigured','código da configuração');
+    equal(fake.calls.length,0,'não pode chamar Auth com configuração inválida');
+  }
+});
+
+Deno.test('valida JSON, tipos, campos obrigatórios e limite de 256 bytes',async()=>{
   const bodies=['{','null','[]',JSON.stringify({id:4}),JSON.stringify({id:'room',generation:4})];
   for(const body of bodies) {
     const fake=mock();
@@ -109,6 +127,9 @@ Deno.test('valida JSON, tipos, campos obrigatórios e limite de 256 caracteres',
   const tooLarge=mock();
   const large=await run({},tooLarge,request('x'.repeat(257)));
   equal(large.status,413,'payload excedente');
+  const multibyte=mock();
+  const oversizedUtf8=await run({},multibyte,request(JSON.stringify({id:'é'.repeat(130)})));
+  equal(oversizedUtf8.status,413,'limite deve contar bytes UTF-8, não unidades UTF-16');
 });
 
 Deno.test('mapeia negação e todos os formatos de rate limit do RPC',async()=>{
@@ -144,6 +165,53 @@ Deno.test('coturn local gera credencial efêmera e tem precedência sobre Metere
   check(expiry>=Math.floor(Date.now()/1000)+599&&expiry<=Math.floor(Date.now()/1000)+600,'TTL de 10 minutos');
   check(typeof server.credential==='string'&&server.credential.length>0,'password HMAC');
   equal(fake.calls.length,2,'somente Auth e RPC devem ser consultados');
+});
+
+Deno.test('valida formato ICE, esquemas, credenciais e limites antes de repassar',()=>{
+  const valid=validateIceServers([
+    {urls:'stun:stun.example.com'},
+    {urls:['turn:relay.example:3478?transport=udp','turns:relay.example:5349'],username:'user',credential:'secret'},
+  ]);
+  check(valid && valid.length===2,'servidores STUN e TURN válidos');
+  const invalid=[
+    null,
+    [],
+    [{urls:'https://not-an-ice-server.example'}],
+    [{urls:'turn:relay.example'}],
+    [{urls:'turn:relay.example',username:'user'}],
+    [{urls:'turn:relay.example',username:'user',credential:'secret\\nforged'}],
+    [{urls:['stun:ok.example','javascript:alert(1)']}],
+    [{urls:'stun:ok.example'.repeat(200)}],
+    [{urls:'stun:one.example'}, ...Array.from({length:16},(_,i)=>({urls:'stun:'+i+'.example'}))],
+  ];
+  for(const item of invalid) check(validateIceServers(item)===null,'ICE inválido precisa ser recusado');
+});
+
+Deno.test('Metered recusa URL HTTP e URL com userinfo antes de chamar o provedor',async()=>{
+  for(const url of ['http://metered.example/creds','https://user:pass@metered.example/creds']) {
+    const fake=mock({provider:async()=>{throw new Error('não deveria chamar URL insegura');}});
+    const response=await run({METERED_TURN_API:url},fake);
+    equal(response.status,503,'URL Metered insegura');
+    equal(fake.calls.length,2,'somente Auth e RPC');
+  }
+});
+
+Deno.test('Metered recusa listas ICE inválidas em vez de repassá-las ao navegador',async()=>{
+  const invalid=[
+    {iceServers:[{urls:'https://evil.example'}]},
+    {iceServers:[{urls:'turn:relay.example'}]},
+    {iceServers:[{urls:'turn:relay.example',username:'u',credential:'p\\r\\nforged'}]},
+  ];
+  for(const data of invalid) {
+    const fake=mock({provider:async()=>json(data)});
+    equal((await run({METERED_TURN_API:'https://metered.example/creds'},fake)).status,502,'ICE inválido no Metered');
+  }
+});
+
+Deno.test('COTURN_HOST malformado é recusado em vez de construir URLs ICE inválidas',async()=>{
+  const fake=mock();
+  const response=await run({COTURN_SECRET:'secret',COTURN_HOST:'relay.example/path'},fake);
+  equal(response.status,503,'hostname coturn malformado');
 });
 
 Deno.test('Metered repassa tanto array simples quanto objeto iceServers',async()=>{
@@ -202,6 +270,7 @@ Deno.test('erros e respostas inválidas do Cloudflare são mapeados para 429/502
     async()=>{throw new Error('offline');},
     async()=>json({message:'error'},500),
     async()=>json({notIceServers:true}),
+    async()=>json({iceServers:[{urls:'turn:relay.example'}]}),
     async()=>new Response('invalid-json'),
   ]) {
     const fake=mock({provider});

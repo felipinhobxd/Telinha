@@ -41,8 +41,10 @@ npm run build   # gera dist/
 
 ```powershell
 npm run test:db        # autorização, ACK de sinalização, moderação, quotas (PGlite)
-npm run test:browser   # E2E real: 4 vídeos, quedas, ICE, recarga, expulsão (Playwright/Edge)
-npm test               # ambos
+npm run test:browser   # E2E: 4 vídeos, quedas, sinalização, recarga e expulsão (Playwright/Edge)
+npm run test:sw        # Service Worker: instalação, assets essenciais, cache parcial e rollback
+npm run test:workflows # actions imutáveis, permissões mínimas e atualização de dependências
+npm test               # todas as verificações acima
 cargo test --locked    # servidor legado (compactação por ACK, limites, túnel)
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
@@ -51,7 +53,9 @@ cargo fmt --check
 O que cada camada cobre de verdade:
 
 - **`test:db`**: executa as migrations em PostgreSQL real (PGlite) e valida RLS/ RPC — isolamento entre usuários, limite de 4 espectadores sob concorrência, expulsão vs. recusa, ACK/remoção de sinais confirmados, fila pendente de 128, expiração de salas, exclusão de conta.
-- **`test:browser`**: navegadores reais conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
+- **`test:browser`**: navegador real (Playwright) conversando pela API simulada — 4 vídeos simultâneos, 5º espectador recusado, 48 s sem sinalização com vídeo vivo, retomada após queda breve, recarga com confirmação, expulsão. TURN é **simulado** (veja limitações abaixo).
+- **`test:sw`**: executa o Service Worker em um harness de teste e verifica que HTML/JS/CSS são obrigatórios, que ícones ausentes não bloqueiam a instalação e que uma instalação incompleta preserva o cache anterior.
+- **`test:workflows`**: falha se uma GitHub Action voltar a usar tag móvel, se o job de build voltar a receber permissão de deploy ou se Dependabot deixar de monitorar npm/Cargo/GitHub Actions.
 - **`cargo test`**: compactação por ACK do servidor legado, limites por IP, ciclo completo sala → entrada → saída.
 
 ## Configuração externa (exige o dono da infraestrutura)
